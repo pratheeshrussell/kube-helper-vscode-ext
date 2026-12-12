@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { onMounted, ref, watch } from 'vue';
 import { globalStore } from '../../store/store';
 import { useRoute } from 'vue-router';
 import EventList from '../common/EventList.vue';
@@ -12,8 +12,27 @@ import { RESOURCE_REGISTRY } from '@src/config/resourceRegistry';
 
 const route = useRoute();
 
-const value = ref('pods');
+const value = ref(typeof route.query.tab === 'string' && route.query.tab ? route.query.tab : 'pods');
 const isNamespace = ref(false);
+
+watch(
+    () => route.query.tab,
+    (tab) => {
+        if (typeof tab === 'string' && tab) {
+            value.value = tab;
+        }
+    }
+);
+
+watch(
+    () => route.params.namespace,
+    (ns) => {
+        if (typeof ns === 'string' && ns) {
+            isNamespace.value = true;
+            globalStore.setNamespace(ns);
+        }
+    }
+);
 
 onMounted(() => {
     const name = route.params.namespace;

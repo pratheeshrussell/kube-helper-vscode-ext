@@ -80,6 +80,15 @@
           "type": "boolean",
           "default": true,
           "description": "Auto-scroll timeline to latest events."
+        },
+        "kubeHelper.cluster.defaultTab": {
+          "type": "string",
+          "enum": [
+            "dashboard",
+            "namespaces"
+          ],
+          "default": "dashboard",
+          "description": "Default tab to open when viewing a cluster (Dashboard or Namespaces)."
         }
       }
     }

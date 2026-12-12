@@ -301,6 +301,18 @@ export class KubectlClient implements KubeClient {
     }
 
     async getArgoCDNamespace(context: string): Promise<string> {
+        const secretRes = await this.listResources<{ items?: any[] }>({
+            resourceType: 'secret',
+            fieldSelector: 'metadata.name=argocd-initial-admin-secret',
+            context,
+        });
+        if (secretRes.ok && secretRes.data?.items && secretRes.data.items.length > 0) {
+            const ns = secretRes.data.items[0]?.metadata?.namespace;
+            if (ns) {
+                return ns;
+            }
+        }
+
         const res = await this.listResources<{ items?: any[] }>({
             resourceType: 'deploy',
             context,
@@ -308,9 +320,15 @@ export class KubectlClient implements KubeClient {
         if (!res.ok || !res.data) {
             return '';
         }
-        const argoServer = (res.data.items || []).find(
-            (item: any) => item?.metadata?.name === 'argocd-server'
-        );
+        const argoServer = (res.data.items || []).find((item: any) => {
+            const name: string = item?.metadata?.name || '';
+            const appLabel: string = item?.metadata?.labels?.['app.kubernetes.io/name'] || '';
+            return (
+                appLabel === 'argocd-server' ||
+                name === 'argocd-server' ||
+                name.endsWith('-argocd-server')
+            );
+        });
         return argoServer?.metadata?.namespace || '';
     }
 

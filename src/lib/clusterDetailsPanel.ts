@@ -76,6 +76,11 @@ export default class CreateClusterDetailsPanelUI {
             }
         });
 
+        const configuredDefaultTab = vscode.workspace
+            .getConfiguration('kubeHelper')
+            .get<string>('cluster.defaultTab', 'dashboard');
+        const defaultTab = configuredDefaultTab === 'namespaces' ? 'ns' : 'dashboard';
+
         panel.webview.html = buildWebviewHtml({
             webview: panel.webview,
             extensionUri: this._extensionUri,
@@ -84,6 +89,7 @@ export default class CreateClusterDetailsPanelUI {
             dataAttributes: {
                 'cluster-name': this._params.clusterName,
                 'context-name': this._params.contextName,
+                'default-tab': defaultTab,
             },
         });
     }

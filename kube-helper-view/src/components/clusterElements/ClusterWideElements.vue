@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { onMounted, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
 import { globalStore } from '../../store/store';
 import EventList from '../common/EventList.vue';
 import DashboardTab from '../dashboard/DashboardTab.vue';
@@ -8,8 +9,23 @@ import CrdExplorer from './CrdExplorer.vue';
 import HelmReleases from '../helm/HelmReleases.vue';
 import { RESOURCE_REGISTRY } from '@src/config/resourceRegistry';
 
-const value = ref('dashboard');
+const getDefaultTab = (): string =>
+    document.body.getAttribute('data-default-tab') === 'ns' ? 'ns' : 'dashboard';
+
+const route = useRoute();
+const value = ref(typeof route.query.tab === 'string' && route.query.tab ? route.query.tab : getDefaultTab());
 const isContext = ref(false);
+
+watch(
+    () => route.query.tab,
+    (tab) => {
+        if (typeof tab === 'string' && tab) {
+            value.value = tab;
+        } else {
+            value.value = getDefaultTab();
+        }
+    }
+);
 
 onMounted(() => {
     const body = document.getElementsByTagName('body')[0];

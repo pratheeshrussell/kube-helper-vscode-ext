@@ -132,7 +132,7 @@ const contextName = ref('');
 const namespace = ref<string | null>(null);
 let pollingInterval: ReturnType<typeof setInterval> | null = null;
 
-const currentContext = globalStore.context || '';
+const getCurrentContext = () => globalStore.context || '';
 
 const isArgoCDPresent = ref(false);
 const router = useRouter();
@@ -165,7 +165,7 @@ const topPods = computed(() =>
 
 const fetchStats = async () => {
     try {
-        stats.value = await rpcCall('kube.getClusterStats', { context: currentContext });
+        stats.value = await rpcCall('kube.getClusterStats', { context: getCurrentContext() });
     } catch (err) {
         console.error('Failed to fetch cluster stats:', err);
     }
@@ -173,9 +173,10 @@ const fetchStats = async () => {
 
 const fetchMetrics = async () => {
     try {
+        const ctx = getCurrentContext();
         const [nodes, pods] = await Promise.all([
-            rpcCall('kube.getNodeMetrics', { context: currentContext }),
-            rpcCall('kube.getPodMetrics', { context: currentContext }),
+            rpcCall('kube.getNodeMetrics', { context: ctx }),
+            rpcCall('kube.getPodMetrics', { context: ctx }),
         ]);
         nodeMetrics.value = nodes || [];
         podMetrics.value = pods || [];
@@ -189,7 +190,7 @@ const fetchMetrics = async () => {
 
 const getArgoCDStatus = async () => {
     try {
-        isArgoCDPresent.value = await rpcCall('kube.checkArgoCDInstalled', { context: currentContext });
+        isArgoCDPresent.value = await rpcCall('kube.checkArgoCDInstalled', { context: getCurrentContext() });
     } catch (err) {
         console.error('Failed to check ArgoCD status:', err);
     }
