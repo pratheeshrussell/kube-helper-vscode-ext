@@ -9,8 +9,6 @@ import { LogStreamManager } from '../support/logStreamManager';
 import { DiffContentProvider } from '../providers/diffContentProvider';
 
 export default class CreateClusterDetailsPanelUI {
-    private static activePanels = new Map<string, vscode.WebviewPanel>();
-
     constructor(
         private readonly _extensionUri: vscode.Uri,
         private readonly _params: {
@@ -24,12 +22,6 @@ export default class CreateClusterDetailsPanelUI {
     ) {}
 
     show(title = 'Cluster Details') {
-        const existingPanel = CreateClusterDetailsPanelUI.activePanels.get(this._params.contextName);
-        if (existingPanel) {
-            existingPanel.reveal(vscode.ViewColumn.One);
-            return;
-        }
-
         const panel = vscode.window.createWebviewPanel(
             'KubeHelperClusterDetailsWindow',
             `Cluster ${this._params.clusterName}`,
@@ -46,8 +38,6 @@ export default class CreateClusterDetailsPanelUI {
             light: vscode.Uri.joinPath(this._extensionUri, 'assets/images/kube-helper.png'),
             dark: vscode.Uri.joinPath(this._extensionUri, 'assets/images/kube-helper.png'),
         };
-
-        CreateClusterDetailsPanelUI.activePanels.set(this._params.contextName, panel);
 
         const disposables: vscode.Disposable[] = [];
         const eventWatcher = EventWatcher.getInstance(this._params.contextName);
@@ -69,7 +59,6 @@ export default class CreateClusterDetailsPanelUI {
         );
 
         panel.onDidDispose(() => {
-            CreateClusterDetailsPanelUI.activePanels.delete(this._params.contextName);
             this._logStreamManager?.stopForWebview(panel.webview);
             while (disposables.length > 0) {
                 disposables.pop()?.dispose();
