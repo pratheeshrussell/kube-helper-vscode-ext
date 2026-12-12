@@ -1,9 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
-import { globalStore } from '../../store/store';
 import { useRoute } from 'vue-router';
 import DescribeViewer from '../common/DescribeViewer.vue';
-import { kubeCmds } from '@src/constants/commands';
 
 const route = useRoute();
 
@@ -12,33 +10,14 @@ const crName = ref('');
 const value = ref('0');
 const isCrName = ref(false);
 
-const crDescribeCommand = ref('');
-
-
 onMounted(() => {
     const crname = route.params.crname;
 
-    if((crname !== null ) && 
-    (typeof crname === 'string')){
+    if (crname !== null && typeof crname === 'string') {
         crName.value = crname;
-        
         isCrName.value = true;
-
-        crDescribeCommand.value = kubeCmds.
-        describeNonNamespacedResource.replace("{{resType}}", 'clusterrole')
-        .replace("{{resName}}", crname);
-
-        globalStore.breadcrumbItems = [
-            {
-                label: crname, 
-                navigateTo: 'clusterRoleoverview', 
-                params:{crname: crname},
-                index: globalStore.breadcrumbItems.length
-            }
-        ];
     }
-})
-
+});
 </script>
 
 <template>
@@ -56,7 +35,7 @@ onMounted(() => {
             </TabList>
             <TabPanels>
                 <TabPanel value="0">
-                    <DescribeViewer :describeCommand="crDescribeCommand" />
+                    <DescribeViewer resourceType="clusterrole" :resourceName="crName" :namespaced="false" />
                 </TabPanel>
                 
             </TabPanels>

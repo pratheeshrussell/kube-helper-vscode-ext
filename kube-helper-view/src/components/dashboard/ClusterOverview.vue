@@ -74,25 +74,65 @@
                 </div>
             </template>
         </Card>
+
+        <Card class="mt-3">
+            <template #title>Resource Usage (metrics-server)</template>
+            <template #content>
+                <div v-if="metricsUnavailable" class="text-muted metrics-note">
+                    Metrics unavailable (ensure <code>metrics-server</code> is installed in this cluster).
+                </div>
+                <div v-else>
+                    <div v-if="nodeMetrics.length > 0" class="mb-3">
+                        <div class="fw-semibold mb-2">Nodes</div>
+                        <div v-for="node in nodeMetrics" :key="node.name" class="node-metric-item mb-2 p-2">
+                            <div class="d-flex justify-content-between mb-1">
+                                <strong>{{ node.name }}</strong>
+                                <span class="text-muted">{{ node.cpu }} ({{ node.cpuPercent }}%) · {{ node.memory }} ({{ node.memoryPercent }}%)</span>
+                            </div>
+                            <div class="metric-bars">
+                                <div class="metric-bar-row">
+                                    <span class="metric-label">CPU</span>
+                                    <ProgressBar :value="node.cpuPercent" :showValue="false" style="height: 8px; flex: 1;" />
+                                </div>
+                                <div class="metric-bar-row">
+                                    <span class="metric-label">Mem</span>
+                                    <ProgressBar :value="node.memoryPercent" :showValue="false" style="height: 8px; flex: 1;" />
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div v-if="topPods.length > 0">
+                        <div class="fw-semibold mb-2">Top Pods (by CPU)</div>
+                        <DataTable :value="topPods" size="small" dataKey="name">
+                            <Column field="namespace" header="Namespace" />
+                            <Column field="name" header="Pod" />
+                            <Column field="cpu" header="CPU" />
+                            <Column field="memory" header="Memory" />
+                        </DataTable>
+                    </div>
+                </div>
+            </template>
+        </Card>
     </div>
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted } from 'vue';
+import { computed, ref, onMounted, onUnmounted } from 'vue';
 import { globalStore } from '../../store/store';
-
-// PrimeVue components
 import Card from 'primevue/card';
 import Button from 'primevue/button';
-import { MessageTypes } from '@common/messageTypes';
+import ProgressBar from 'primevue/progressbar';
 import type { DeployStats, NodeStats, PodStats, ServiceStats } from '@src/types/stats.type';
+import type { NodeMetricItem, PodMetricItem } from '@common/rpcTypes';
 import { useRouter } from 'vue-router';
+import { rpcCall } from '@src/services/rpcClient';
 
 const contextName = ref('');
 const namespace = ref<string | null>(null);
-let pollingInterval: any = null;
+let pollingInterval: ReturnType<typeof setInterval> | null = null;
 
-const currentContext = globalStore.context;
+const getCurrentContext = () => globalStore.context || '';
 
 const isArgoCDPresent = ref(false);
 const router = useRouter();
@@ -100,7 +140,6 @@ const router = useRouter();
 const manageArgoCD = () => {
     router.push({ name: 'argocdoverview' });
 };
-
 
 const stats = ref<{
     pods: PodStats;
@@ -114,47 +153,64 @@ const stats = ref<{
     services: { total: 0 }
 });
 
-// Message handling
-const handleMessage = (event: MessageEvent) => {
-    const message = event.data;
-    if (message.type === MessageTypes.CLUSTER_STATS_RESULT) {
-        stats.value = message.data;
-    } else if (message.type === MessageTypes.ARGOCD_STATUS_RESULT) {
-        isArgoCDPresent.value = message.data;
+const nodeMetrics = ref<NodeMetricItem[]>([]);
+const podMetrics = ref<PodMetricItem[]>([]);
+const metricsUnavailable = ref(false);
+
+const topPods = computed(() =>
+    [...podMetrics.value]
+        .sort((a, b) => b.cpuMillicores - a.cpuMillicores)
+        .slice(0, 5)
+);
+
+const fetchStats = async () => {
+    try {
+        stats.value = await rpcCall('kube.getClusterStats', { context: getCurrentContext() });
+    } catch (err) {
+        console.error('Failed to fetch cluster stats:', err);
     }
 };
 
-const fetchStats = () => {
-    tsvscode?.postMessage(
-        {
-            type: MessageTypes.GET_CLUSTER_STATS,
-            context: currentContext
-        });
+const fetchMetrics = async () => {
+    try {
+        const ctx = getCurrentContext();
+        const [nodes, pods] = await Promise.all([
+            rpcCall('kube.getNodeMetrics', { context: ctx }),
+            rpcCall('kube.getPodMetrics', { context: ctx }),
+        ]);
+        nodeMetrics.value = nodes || [];
+        podMetrics.value = pods || [];
+        metricsUnavailable.value = false;
+    } catch (_err) {
+        metricsUnavailable.value = true;
+        nodeMetrics.value = [];
+        podMetrics.value = [];
+    }
 };
 
-const getArgoCDStatus = () => {
-    tsvscode?.postMessage({
-        type: MessageTypes.CHECK_ARGOCD_STATUS,
-        context: currentContext
-    });
+const getArgoCDStatus = async () => {
+    try {
+        isArgoCDPresent.value = await rpcCall('kube.checkArgoCDInstalled', { context: getCurrentContext() });
+    } catch (err) {
+        console.error('Failed to check ArgoCD status:', err);
+    }
 };
 
 onMounted(() => {
     contextName.value = globalStore.context || '';
     namespace.value = globalStore.namespace;
 
-    window.addEventListener('message', handleMessage);
-
-    // Initial fetch
     fetchStats();
+    fetchMetrics();
     getArgoCDStatus();
 
-    // Start polling (30s)
-    pollingInterval = setInterval(fetchStats, 30000);
+    pollingInterval = setInterval(() => {
+        fetchStats();
+        fetchMetrics();
+    }, 30000);
 });
 
 onUnmounted(() => {
-    window.removeEventListener('message', handleMessage);
     if (pollingInterval) clearInterval(pollingInterval);
 });
 </script>
@@ -230,6 +286,33 @@ onUnmounted(() => {
     font-weight: 600;
     color: var(--text-color-secondary);
     text-transform: uppercase;
+}
+
+.node-metric-item {
+    border: 1px solid var(--surface-border);
+    border-radius: 6px;
+}
+
+.metric-bars {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+}
+
+.metric-bar-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.metric-label {
+    width: 2.5rem;
+    font-size: 0.8rem;
+    color: var(--text-color-secondary);
+}
+
+.metrics-note {
+    font-size: 0.9rem;
 }
 
 .text-danger {

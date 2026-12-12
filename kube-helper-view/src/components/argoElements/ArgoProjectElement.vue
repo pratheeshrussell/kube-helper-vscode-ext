@@ -4,8 +4,8 @@
     </div>
     <div class="project-overview" v-if="isProjectName">
         <div class="d-flex flex-row-reverse p-2 project-options">
-            <EditResource :editCommand="projectEditCommand" buttonText="Edit Project" />
-            <DeleteResource :deleteCommand="projectDelCommand" @deleted="handleProjectDelete" />
+            <EditResource resourceType="appproject" :resourceName="projectName" buttonText="Edit Project" />
+            <DeleteResource resourceType="appproject" :resourceName="projectName" @deleted="handleProjectDelete" />
         </div>
         <Tabs v-model:value="value" scrollable>
             <TabList>
@@ -89,7 +89,7 @@
                     </div>
                 </TabPanel>
                 <TabPanel value="describe">
-                    <DescribeViewer :describeCommand="projectDescribeCommand" />
+                    <DescribeViewer resourceType="appproject" :resourceName="projectName" />
                 </TabPanel>
             </TabPanels>
         </Tabs>
@@ -97,29 +97,43 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue';
+import { onMounted, ref } from 'vue';
 import { globalStore } from '../../store/store';
 import { useRoute, useRouter } from 'vue-router';
 import DescribeViewer from '../common/DescribeViewer.vue';
 import EditResource from '../common/EditResource.vue';
 import DeleteResource from '../common/DeleteResource.vue';
-import { kubeCmds } from '@src/constants/commands';
-import { MessageTypes } from '@common/messageTypes';
-import { HelperUtils } from '../../utils/helpers';
 import type { ArgoProject } from '@src/types/argoProject.type';
 import Card from 'primevue/card';
+import { useToast } from 'primevue/usetoast';
+import { rpcCall } from '@src/services/rpcClient';
 
 const route = useRoute();
 const router = useRouter();
+const toast = useToast();
 
 const projectName = ref('');
 const isProjectName = ref(false);
 const value = ref('overview');
-
-const projectDescribeCommand = ref('');
-const projectEditCommand = ref('');
-const projectDelCommand = ref('');
 const projectDetails = ref<ArgoProject | null>(null);
+
+const fetchProjectDetails = async () => {
+    try {
+        projectDetails.value = (await rpcCall('kube.getResource', {
+            resourceType: 'appproject',
+            name: projectName.value,
+            namespace: globalStore.namespace ?? undefined,
+            context: globalStore.context ?? undefined
+        })) as ArgoProject;
+    } catch (err) {
+        toast.add({
+            severity: 'error',
+            summary: 'Failed to load ArgoCD project',
+            detail: err instanceof Error ? err.message : String(err),
+            life: 4000
+        });
+    }
+};
 
 onMounted(() => {
     const projectname = route.params.projectname;
@@ -128,77 +142,12 @@ onMounted(() => {
         projectName.value = projectname;
         isProjectName.value = true;
 
-        const baseParams = {
-            '{{resType}}': 'appproject',
-            '{{resName}}': projectname
-        };
-
-        let cmdDesc: string = kubeCmds.describeArgoCDResource;
-        let cmdEdit: string = kubeCmds.editArgoCDResource;
-        let cmdDel: string = kubeCmds.deleteArgoCDResource;
-
-        for (const [k, v] of Object.entries(baseParams)) {
-            cmdDesc = cmdDesc.replace(k, v);
-            cmdEdit = cmdEdit.replace(k, v);
-            cmdDel = cmdDel.replace(k, v);
-        }
-
-        projectDescribeCommand.value = cmdDesc;
-        projectEditCommand.value = cmdEdit;
-        projectDelCommand.value = cmdDel;
-
-        globalStore.breadcrumbItems = [
-            ...globalStore.breadcrumbItems,
-            {
-                label: projectname,
-                navigateTo: 'argoprojectoverview',
-                params: { projectname: projectname },
-                index: globalStore.breadcrumbItems.length
-            }
-        ];
-
         fetchProjectDetails();
-        window.addEventListener('message', handleMessage);
     }
 });
-
-onUnmounted(() => {
-    window.removeEventListener('message', handleMessage);
-});
-
-const fetchProjectDetails = () => {
-    let cmd = kubeCmds.getNamespacedResourceByName
-        .replace('{{resType}}', 'appproject')
-        .replace('{{resName}}', projectName.value);
-    
-    cmd = HelperUtils.prepareCommand(cmd);
-
-    tsvscode?.postMessage({
-        type: MessageTypes.RUN_CMD_RESULT,
-        subType: 'argoProjectDetails',
-        command: cmd
-    });
-};
-
-const handleMessage = (event: MessageEvent) => {
-    if (event.data.type === 'argoProjectDetails') {
-        try {
-            const data = typeof event.data.data === 'string'
-                ? JSON.parse(event.data.data)
-                : event.data.data;
-            projectDetails.value = data as ArgoProject;
-        } catch (e) {
-            console.error('Failed to parse project details', e);
-        }
-    }
-};
 
 const handleProjectDelete = () => {
-    const lastBreadcrumb = globalStore.breadcrumbItems[globalStore.breadcrumbItems.length - 1];
-    if (lastBreadcrumb && lastBreadcrumb.navigateTo === 'argoprojectoverview') {
-        globalStore.breadcrumbItems.pop();
-        router.back();
-    }
+    router.back();
 };
 </script>
 

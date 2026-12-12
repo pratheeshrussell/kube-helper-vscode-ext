@@ -66,17 +66,17 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue';
+import { onMounted, ref } from 'vue';
 import { FilterMatchMode } from '@primevue/core/api';
-import { kubeCmds } from '../../../constants/commands';
-import { MessageTypes } from '@common/messageTypes';
 import TimeAgo from 'javascript-time-ago';
-import { HelperUtils } from '../../../utils/helpers';
 import { globalStore } from '../../../store/store';
 import { useRouter } from 'vue-router';
+import { useToast } from 'primevue/usetoast';
 import Tag from 'primevue/tag';
 import type { ArgoApplicationList, ArgoApplication, ArgoAppTableItem } from '@src/types/argoApp.type';
+import { rpcCall } from '@src/services/rpcClient';
 
+const toast = useToast();
 const appTableData = ref<ArgoAppTableItem[]>([]);
 const loading = ref(true);
 const filters = ref({
@@ -85,13 +85,50 @@ const filters = ref({
 });
 const router = useRouter();
 
-const getAppList = () => {
+const getAppList = async () => {
     loading.value = true;
-    tsvscode?.postMessage({
-        type: MessageTypes.RUN_CMD_RESULT,
-        subType: 'argoAppList',
-        command: HelperUtils.prepareCommand(kubeCmds.getArgoCDApplications)
-    });
+    try {
+        const data = (await rpcCall('kube.listResources', {
+            resourceType: 'applications.argoproj.io',
+            namespace: globalStore.namespace ?? undefined,
+            context: globalStore.context ?? undefined
+        })) as ArgoApplicationList;
+
+        if (data?.items?.length > 0) {
+            const timeAgo = new TimeAgo('en-US');
+            const tData = data.items.map((item: ArgoApplication) => {
+                const timestamp = item.metadata?.creationTimestamp || new Date().toISOString();
+                const age = timeAgo.format(new Date(timestamp));
+                const source = item.spec?.source || item.spec?.sources?.[0];
+
+                return {
+                    namespace: item.metadata?.namespace || 'default',
+                    name: item.metadata?.name || '-',
+                    project: item.spec?.project || '-',
+                    syncStatus: item.status?.sync?.status || 'Unknown',
+                    healthStatus: item.status?.health?.status || 'Unknown',
+                    repoURL: source?.repoURL || '-',
+                    targetRevision: source?.targetRevision || 'HEAD',
+                    destServer: item.spec?.destination?.server || item.spec?.destination?.name || '-',
+                    destNamespace: item.spec?.destination?.namespace || '-',
+                    age: age,
+                } as ArgoAppTableItem;
+            });
+            appTableData.value = [...tData];
+        } else {
+            appTableData.value = [];
+        }
+    } catch (err) {
+        appTableData.value = [];
+        toast.add({
+            severity: 'error',
+            summary: 'Failed to load ArgoCD applications',
+            detail: err instanceof Error ? err.message : String(err),
+            life: 4000
+        });
+    } finally {
+        loading.value = false;
+    }
 };
 
 const gotoAppDetails = (data: ArgoAppTableItem) => {
@@ -127,52 +164,8 @@ const getHealthSeverity = (status: string): string => {
     }
 };
 
-const handleMessage = (event: MessageEvent) => {
-    if (event.data.type === 'argoAppList') {
-        loading.value = false;
-        try {
-            const data = typeof event.data.data === 'string'
-                ? JSON.parse(event.data.data) as ArgoApplicationList
-                : event.data.data as ArgoApplicationList;
-
-            if (data?.items?.length > 0) {
-                const timeAgo = new TimeAgo('en-US');
-                const tData = data.items.map((item: ArgoApplication) => {
-                    const timestamp = item.metadata?.creationTimestamp || new Date().toISOString();
-                    const age = timeAgo.format(new Date(timestamp));
-                    const source = item.spec?.source || item.spec?.sources?.[0];
-
-                    return {
-                        namespace: item.metadata?.namespace || 'default',
-                        name: item.metadata?.name || '-',
-                        project: item.spec?.project || '-',
-                        syncStatus: item.status?.sync?.status || 'Unknown',
-                        healthStatus: item.status?.health?.status || 'Unknown',
-                        repoURL: source?.repoURL || '-',
-                        targetRevision: source?.targetRevision || 'HEAD',
-                        destServer: item.spec?.destination?.server || item.spec?.destination?.name || '-',
-                        destNamespace: item.spec?.destination?.namespace || '-',
-                        age: age,
-                    } as ArgoAppTableItem;
-                });
-                appTableData.value = [...tData];
-            } else {
-                appTableData.value = [];
-            }
-        } catch (e) {
-            console.error('Error parsing Argo applications:', e);
-            appTableData.value = [];
-        }
-    }
-};
-
 onMounted(() => {
-    window.addEventListener('message', handleMessage);
     getAppList();
-});
-
-onUnmounted(() => {
-    window.removeEventListener('message', handleMessage);
 });
 </script>
 

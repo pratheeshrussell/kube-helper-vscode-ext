@@ -3,6 +3,12 @@
 out/**
 node_modules/**
 src/**
+common/**
+kube-helper-view/**
+ref_projects/**
+docs/**
+feature-planner/**
+*.vsix
 .gitignore
 .yarnrc
 esbuild.js
@@ -12,9 +18,7 @@ vsc-extension-quickstart.md
 **/*.map
 **/*.ts
 **/.vscode-test.*
-
-kube-helper-view/**/*.*
-.github/**/*.*
-.docs/**/*.*
-
+.github/**
 Elements.md
+GEMINI.md
+dev_ref.md

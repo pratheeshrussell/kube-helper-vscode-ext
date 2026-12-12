@@ -14,20 +14,21 @@
             <div class="d-flex align-items-center mx-2">
                 <Button label="Hard Refresh" icon="pi pi-bolt" severity="warn" size="small" @click="refreshApp(true)" />
             </div>
-            <EditResource :editCommand="appEditCommand" buttonText="Edit App" />
-            <DeleteResource :deleteCommand="appDelCommand" @deleted="handleAppDelete" />
+            <EditResource resourceType="application" :resourceName="appName" buttonText="Edit App" />
+            <DeleteResource resourceType="application" :resourceName="appName" @deleted="handleAppDelete" />
         </div>
         <Tabs v-model:value="value" scrollable>
             <TabList>
                 <Tab value="overview">Overview</Tab>
+                <Tab value="graph">Resource Tree</Tab>
                 <Tab value="resources">Resources</Tab>
                 <Tab value="history">History</Tab>
                 <Tab value="describe">Describe</Tab>
             </TabList>
             <TabPanels>
+                <!-- Overview Tab -->
                 <TabPanel value="overview">
                     <div class="overview-grid" v-if="appDetails">
-                        <!-- Status Cards -->
                         <div class="card-row mb-3">
                             <Card class="status-card">
                                 <template #title>Sync Status</template>
@@ -56,33 +57,25 @@
                             </Card>
                         </div>
 
-                        <!-- Details Grid -->
                         <div class="card-row mb-3">
                             <Card class="info-card">
                                 <template #title>Source</template>
                                 <template #content>
-                                    <div class="info-line"><strong>Repo:</strong> {{ appDetails.spec?.source?.repoURL ||
-                                        '-' }}</div>
-                                    <div class="info-line"><strong>Path:</strong> {{ appDetails.spec?.source?.path ||
-                                        '-' }}</div>
-                                    <div class="info-line"><strong>Target Rev:</strong> {{
-                                        appDetails.spec?.source?.targetRevision || 'HEAD' }}</div>
+                                    <div class="info-line"><strong>Repo:</strong> {{ appDetails.spec?.source?.repoURL || '-' }}</div>
+                                    <div class="info-line"><strong>Path:</strong> {{ appDetails.spec?.source?.path || '-' }}</div>
+                                    <div class="info-line"><strong>Target Rev:</strong> {{ appDetails.spec?.source?.targetRevision || 'HEAD' }}</div>
                                 </template>
                             </Card>
 
                             <Card class="info-card">
                                 <template #title>Destination</template>
                                 <template #content>
-                                    <div class="info-line"><strong>Server:</strong> {{
-                                        appDetails.spec?.destination?.server || appDetails.spec?.destination?.name ||
-                                        '-' }}</div>
-                                    <div class="info-line"><strong>Namespace:</strong> {{
-                                        appDetails.spec?.destination?.namespace || '-' }}</div>
+                                    <div class="info-line"><strong>Server:</strong> {{ appDetails.spec?.destination?.server || appDetails.spec?.destination?.name || '-' }}</div>
+                                    <div class="info-line"><strong>Namespace:</strong> {{ appDetails.spec?.destination?.namespace || '-' }}</div>
                                 </template>
                             </Card>
                         </div>
 
-                        <!-- Operation State -->
                         <Card class="mb-3" v-if="appDetails.status?.operationState">
                             <template #title>Last Operation State</template>
                             <template #content>
@@ -91,14 +84,11 @@
                                     <Tag :value="appDetails.status.operationState.phase"
                                         :severity="appDetails.status.operationState.phase === 'Succeeded' ? 'success' : 'danger'" />
                                 </div>
-                                <div class="info-line mt-2"><strong>Message:</strong> {{
-                                    appDetails.status.operationState.message || '-' }}</div>
-                                <div class="info-line"><strong>Finished At:</strong> {{
-                                    appDetails.status.operationState.finishedAt || '-' }}</div>
+                                <div class="info-line mt-2"><strong>Message:</strong> {{ appDetails.status.operationState.message || '-' }}</div>
+                                <div class="info-line"><strong>Finished At:</strong> {{ appDetails.status.operationState.finishedAt || '-' }}</div>
                             </template>
                         </Card>
 
-                        <!-- Conditions -->
                         <Card v-if="appDetails.status?.conditions && appDetails.status.conditions.length > 0">
                             <template #title>Conditions</template>
                             <template #content>
@@ -113,6 +103,13 @@
                         <i class="pi pi-spin pi-spinner" style="font-size: 2rem"></i> Loading details...
                     </div>
                 </TabPanel>
+
+                <!-- Dedicated Resource Tree Graph Tab -->
+                <TabPanel value="graph">
+                    <ArgoResourceTree :app-details="appDetails" :active="value === 'graph'" />
+                </TabPanel>
+
+                <!-- Resources Table Tab -->
                 <TabPanel value="resources">
                     <div v-if="appDetails?.status?.resources">
                         <DataTable :value="appDetails.status.resources" :paginator="true" :rows="10" dataKey="name">
@@ -137,12 +134,34 @@
                                     <span v-else>-</span>
                                 </template>
                             </Column>
+                            <Column header="Actions" style="min-width: 11rem">
+                                <template #body="{ data }">
+                                    <div class="d-flex gap-2">
+                                        <Button
+                                            icon="pi pi-arrows-h"
+                                            size="small"
+                                            outlined
+                                            v-tooltip.top="'Diff Argo Status vs Live YAML'"
+                                            @click="diffManagedResource(data)"
+                                        />
+                                        <Button
+                                            icon="pi pi-pencil"
+                                            size="small"
+                                            outlined
+                                            v-tooltip.top="'Edit Live YAML'"
+                                            @click="editManagedResource(data)"
+                                        />
+                                    </div>
+                                </template>
+                            </Column>
                         </DataTable>
                     </div>
                     <div v-else class="p-3">
                         No resources reported.
                     </div>
                 </TabPanel>
+
+                <!-- History Tab -->
                 <TabPanel value="history">
                     <div v-if="appDetails?.status?.history">
                         <DataTable :value="appDetails.status.history" :paginator="true" :rows="10" dataKey="id">
@@ -168,48 +187,84 @@
                                     {{ data.source?.path || data.source?.chart || '-' }}
                                 </template>
                             </Column>
+                            <Column header="Actions" style="min-width: 8rem">
+                                <template #body="{ data }">
+                                    <Button
+                                        label="Rollback"
+                                        icon="pi pi-history"
+                                        size="small"
+                                        severity="warn"
+                                        outlined
+                                        @click="promptRollback(data.revision)"
+                                    />
+                                </template>
+                            </Column>
                         </DataTable>
                     </div>
                     <div v-else class="p-3">
                         No sync history available.
                     </div>
                 </TabPanel>
+
+                <!-- Describe Tab -->
                 <TabPanel value="describe">
-                    <DescribeViewer :describeCommand="appDescribeCommand" />
+                    <DescribeViewer resourceType="application" :resourceName="appName" />
                 </TabPanel>
             </TabPanels>
         </Tabs>
+
+        <Dialog
+            v-model:visible="rollbackDialogVisible"
+            modal
+            header="Confirm ArgoCD Rollback"
+            :style="{ width: '26rem' }"
+        >
+            <p class="m-0">
+                Roll back <strong>{{ appName }}</strong> to revision
+                <strong>{{ formatRevision(rollbackRevision || '') }}</strong>?
+            </p>
+            <template #footer>
+                <Button label="Cancel" text severity="secondary" @click="rollbackDialogVisible = false" />
+                <Button label="Rollback" severity="warn" icon="pi pi-history" :loading="rollingBack" @click="confirmRollback" />
+            </template>
+        </Dialog>
     </div>
 </template>
 
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue';
+import { onMounted, ref } from 'vue';
 import { globalStore } from '../../store/store';
 import { useRoute, useRouter } from 'vue-router';
 import DescribeViewer from '../common/DescribeViewer.vue';
 import EditResource from '../common/EditResource.vue';
 import DeleteResource from '../common/DeleteResource.vue';
-import { kubeCmds } from '@src/constants/commands';
-import { MessageTypes } from '@common/messageTypes';
-import { HelperUtils } from '../../utils/helpers';
+import ArgoResourceTree from './ArgoResourceTree.vue';
 import type { ArgoApplication, ArgoManagedResource } from '@src/types/argoApp.type';
 import TimeAgo from 'javascript-time-ago';
 import Card from 'primevue/card';
 import Tag from 'primevue/tag';
 import Button from 'primevue/button';
+import Dialog from 'primevue/dialog';
+import Tabs from 'primevue/tabs';
+import TabList from 'primevue/tablist';
+import Tab from 'primevue/tab';
+import TabPanels from 'primevue/tabpanels';
+import TabPanel from 'primevue/tabpanel';
+import { useToast } from 'primevue/usetoast';
+import { rpcCall } from '@src/services/rpcClient';
 
 const route = useRoute();
 const router = useRouter();
+const toast = useToast();
 
 const appName = ref('');
 const argoNamespace = ref('');
 const isAppName = ref(false);
 const value = ref('overview');
-
-const appDescribeCommand = ref('');
-const appEditCommand = ref('');
-const appDelCommand = ref('');
 const appDetails = ref<ArgoApplication | null>(null);
+const rollbackDialogVisible = ref(false);
+const rollbackRevision = ref<string | null>(null);
+const rollingBack = ref(false);
 
 onMounted(() => {
     const appname = route.params.appname;
@@ -217,103 +272,194 @@ onMounted(() => {
     if (appname !== null && typeof appname === 'string') {
         appName.value = appname;
         isAppName.value = true;
-        argoNamespace.value = globalStore.namespace || ''; // The namespace the app lives in
-
-        const baseParams = {
-            '{{resType}}': 'application',
-            '{{resName}}': appname
-        };
-
-        let cmdDesc: string = kubeCmds.describeArgoCDResource;
-        let cmdEdit: string = kubeCmds.editArgoCDResource;
-        let cmdDel: string = kubeCmds.deleteArgoCDResource;
-
-        for (const [k, v] of Object.entries(baseParams)) {
-            cmdDesc = cmdDesc.replace(k, v);
-            cmdEdit = cmdEdit.replace(k, v);
-            cmdDel = cmdDel.replace(k, v);
-        }
-
-        appDescribeCommand.value = cmdDesc;
-        appEditCommand.value = cmdEdit;
-        appDelCommand.value = cmdDel;
-
-        globalStore.breadcrumbItems = [
-            ...globalStore.breadcrumbItems,
-            {
-                label: appname,
-                navigateTo: 'argoappoverview',
-                params: { appname: appname },
-                index: globalStore.breadcrumbItems.length
-            }
-        ];
-
+        argoNamespace.value = globalStore.namespace || '';
         fetchAppDetails();
-        window.addEventListener('message', handleMessage);
     }
 });
 
-onUnmounted(() => {
-    window.removeEventListener('message', handleMessage);
-});
-
-const fetchAppDetails = () => {
-    let cmd = kubeCmds.getNamespacedResourceByName
-        .replace('{{resType}}', 'application')
-        .replace('{{resName}}', appName.value);
-
-    cmd = HelperUtils.prepareCommand(cmd);
-
-    tsvscode?.postMessage({
-        type: MessageTypes.RUN_CMD_RESULT,
-        subType: 'argoAppDetails',
-        command: cmd
-    });
+const fetchAppDetails = async () => {
+    try {
+        appDetails.value = (await rpcCall('kube.getResource', {
+            resourceType: 'application',
+            name: appName.value,
+            namespace: globalStore.namespace ?? undefined,
+            context: globalStore.context ?? undefined
+        })) as ArgoApplication;
+    } catch (err) {
+        toast.add({
+            severity: 'error',
+            summary: 'Failed to load ArgoCD application',
+            detail: err instanceof Error ? err.message : String(err),
+            life: 4000
+        });
+    }
 };
 
-const syncApp = () => {
-    let cmd = kubeCmds.syncArgoApp
-        .replace('{{resName}}', appName.value)
-        .replace('{{argoNamespace}}', argoNamespace.value || 'argocd'); // fallback if needed
-    cmd = HelperUtils.prepareCommand(cmd);
-
-    tsvscode?.postMessage({
-        type: MessageTypes.RUN_CMD_TERMINAL,
-        command: cmd
-    });
+const syncApp = async () => {
+    try {
+        await rpcCall('kube.patchResource', {
+            resourceType: 'application',
+            name: appName.value,
+            namespace: argoNamespace.value || 'argocd',
+            context: globalStore.context ?? undefined,
+            patchType: 'merge',
+            patch: JSON.stringify({
+                operation: {
+                    initiatedBy: { username: 'kube-helper' },
+                    sync: { syncStrategy: { hook: {} } }
+                }
+            })
+        });
+        toast.add({
+            severity: 'success',
+            summary: 'Sync initiated',
+            detail: `Application ${appName.value} sync triggered`,
+            life: 3000
+        });
+        fetchAppDetails();
+    } catch (err) {
+        toast.add({
+            severity: 'error',
+            summary: 'Sync failed',
+            detail: err instanceof Error ? err.message : String(err),
+            life: 4000
+        });
+    }
 };
 
-const refreshApp = (hard: boolean) => {
-    const template = hard ? kubeCmds.hardRefreshArgoApp : kubeCmds.refreshArgoApp;
-    let cmd = template
-        .replace('{{resName}}', appName.value)
-        .replace('{{argoNamespace}}', argoNamespace.value || 'argocd');
-    cmd = HelperUtils.prepareCommand(cmd);
-
-    tsvscode?.postMessage({
-        type: MessageTypes.RUN_CMD_TERMINAL,
-        command: cmd
-    });
-};
-
-const handleMessage = (event: MessageEvent) => {
-    if (event.data.type === 'argoAppDetails') {
-        try {
-            const data = typeof event.data.data === 'string'
-                ? JSON.parse(event.data.data)
-                : event.data.data;
-            appDetails.value = data as ArgoApplication;
-        } catch (e) {
-            console.error('Failed to parse app details', e);
-        }
+const refreshApp = async (hard: boolean) => {
+    try {
+        await rpcCall('kube.annotateResource', {
+            resourceType: 'application',
+            name: appName.value,
+            namespace: argoNamespace.value || 'argocd',
+            context: globalStore.context ?? undefined,
+            annotations: {
+                'argocd.argoproj.io/refresh': hard ? 'hard' : 'normal'
+            },
+            overwrite: true
+        });
+        toast.add({
+            severity: 'success',
+            summary: hard ? 'Hard refresh triggered' : 'Refresh triggered',
+            detail: `Application ${appName.value} refreshed`,
+            life: 3000
+        });
+        fetchAppDetails();
+    } catch (err) {
+        toast.add({
+            severity: 'error',
+            summary: 'Refresh failed',
+            detail: err instanceof Error ? err.message : String(err),
+            life: 4000
+        });
     }
 };
 
 const handleAppDelete = () => {
-    const lastBreadcrumb = globalStore.breadcrumbItems[globalStore.breadcrumbItems.length - 1];
-    if (lastBreadcrumb && lastBreadcrumb.navigateTo === 'argoappoverview') {
-        globalStore.breadcrumbItems.pop();
-        router.back();
+    router.back();
+};
+
+const promptRollback = (revision?: string) => {
+    if (!revision) return;
+    rollbackRevision.value = revision;
+    rollbackDialogVisible.value = true;
+};
+
+const confirmRollback = async () => {
+    if (!rollbackRevision.value) return;
+    rollingBack.value = true;
+    try {
+        await rpcCall('kube.patchResource', {
+            resourceType: 'application',
+            name: appName.value,
+            namespace: argoNamespace.value || 'argocd',
+            context: globalStore.context ?? undefined,
+            patchType: 'merge',
+            patch: JSON.stringify({
+                operation: {
+                    initiatedBy: { username: 'kube-helper' },
+                    sync: { revision: rollbackRevision.value }
+                }
+            })
+        });
+        toast.add({
+            severity: 'success',
+            summary: 'Rollback triggered',
+            detail: `${appName.value} syncing to revision ${formatRevision(rollbackRevision.value)}`,
+            life: 3000
+        });
+        rollbackDialogVisible.value = false;
+        fetchAppDetails();
+    } catch (err) {
+        toast.add({
+            severity: 'error',
+            summary: 'Rollback failed',
+            detail: err instanceof Error ? err.message : String(err),
+            life: 4000
+        });
+    } finally {
+        rollingBack.value = false;
+    }
+};
+
+const diffManagedResource = async (resource: ArgoManagedResource) => {
+    if (!resource.kind || !resource.name) return;
+    try {
+        const liveYaml = await rpcCall('kube.getResource', {
+            resourceType: resource.kind.toLowerCase(),
+            name: resource.name,
+            namespace: resource.namespace || undefined,
+            context: globalStore.context ?? undefined,
+            output: 'yaml'
+        });
+        const argoReported = JSON.stringify(
+            {
+                kind: resource.kind,
+                name: resource.name,
+                namespace: resource.namespace,
+                group: resource.group,
+                version: resource.version,
+                syncStatus: resource.status,
+                health: resource.health,
+                requiresPruning: resource.requiresPruning,
+            },
+            null,
+            2
+        );
+        await rpcCall('ui.openDiff', {
+            title: `ArgoCD Inspect: ${resource.kind}/${resource.name}`,
+            leftLabel: `${resource.name}-argo-reported`,
+            rightLabel: `${resource.name}-live`,
+            leftContent: argoReported,
+            rightContent: typeof liveYaml === 'string' ? liveYaml : JSON.stringify(liveYaml, null, 2),
+        });
+    } catch (err) {
+        toast.add({
+            severity: 'error',
+            summary: 'Failed to inspect live resource',
+            detail: err instanceof Error ? err.message : String(err),
+            life: 4000
+        });
+    }
+};
+
+const editManagedResource = async (resource: ArgoManagedResource) => {
+    if (!resource.kind || !resource.name) return;
+    try {
+        await rpcCall('ui.openResourceEditor', {
+            resourceType: resource.kind.toLowerCase(),
+            name: resource.name,
+            namespace: resource.namespace || undefined,
+            context: globalStore.context ?? undefined,
+        });
+    } catch (err) {
+        toast.add({
+            severity: 'error',
+            summary: 'Failed to open YAML editor',
+            detail: err instanceof Error ? err.message : String(err),
+            life: 4000
+        });
     }
 };
 
@@ -356,19 +502,11 @@ const NAVIGABLE_KINDS: Record<string, { routeName: string; paramKey: string }> =
 
 const gotoResourceDetails = (resource: ArgoManagedResource) => {
     if (!resource.kind || !resource.name) return;
-    
+
     const routeConfig = NAVIGABLE_KINDS[resource.kind];
     if (routeConfig) {
         if (resource.namespace) {
-            globalStore.namespace = resource.namespace;
-            globalStore.breadcrumbItems = [
-                {
-                    label: resource.namespace,
-                    params: { namespace: resource.namespace },
-                    navigateTo: 'namespaceoverview',
-                    index: 0
-                }
-            ];
+            globalStore.setNamespace(resource.namespace);
         }
         router.push({ name: routeConfig.routeName, params: { [routeConfig.paramKey]: resource.name } });
     }

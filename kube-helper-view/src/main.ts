@@ -1,17 +1,16 @@
+import './utils/timeAgo';
 import { createApp } from 'vue';
 import './style.css'
 import App from './App.vue'
 import PrimeVue from 'primevue/config';
+import ToastService from 'primevue/toastservice';
 import { BluePreset } from './utils/themePreset';
 import router from './Router';
 import { loadPrimeComponents } from './utils/loadComponents';
-import TimeAgo from 'javascript-time-ago';
-import en from 'javascript-time-ago/locale/en';
-
-TimeAgo.addDefaultLocale(en)
 
 const app = createApp(App);
 app.use(router);
+app.use(ToastService);
 app.use(PrimeVue, 
 {
     theme: {

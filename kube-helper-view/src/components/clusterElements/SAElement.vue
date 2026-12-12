@@ -1,9 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
-import { globalStore } from '../../store/store';
 import { useRoute } from 'vue-router';
 import DescribeViewer from '../common/DescribeViewer.vue';
-import { kubeCmds } from '@src/constants/commands';
 
 const route = useRoute();
 
@@ -12,35 +10,14 @@ const saName = ref('');
 const value = ref('0');
 const isSaName = ref(false);
 
-const saDescribeCommand = ref('');
-
-
 onMounted(() => {
     const saname = route.params.saname;
 
-    if((saname !== null ) && 
-    (typeof saname === 'string')){
+    if (saname !== null && typeof saname === 'string') {
         saName.value = saname;
-        
         isSaName.value = true;
-
-        saDescribeCommand.value = kubeCmds.describeNamespacedResource
-        .replace("{{resType}}", 'serviceaccounts')
-        .replace("{{resName}}", saname);
-        
-
-        globalStore.breadcrumbItems = [
-            ...globalStore.breadcrumbItems,
-            {
-                label: saname, 
-                navigateTo: 'saoverview', 
-                params:{saname: saname},
-                index: globalStore.breadcrumbItems.length
-            }
-        ];
     }
-})
-
+});
 </script>
 
 <template>
@@ -58,7 +35,7 @@ onMounted(() => {
             </TabList>
             <TabPanels>
                 <TabPanel value="0">
-                    <DescribeViewer :describeCommand="saDescribeCommand" />
+                    <DescribeViewer resourceType="serviceaccounts" :resourceName="saName" />
                 </TabPanel>
                 
             </TabPanels>

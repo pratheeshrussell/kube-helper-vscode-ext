@@ -1,47 +1,103 @@
 <template>
     <div class="graph-container">
-        <div class="graph-toolbar">
-            <IconField>
-                <InputIcon class="pi pi-search" />
-                <InputText v-model="searchQuery" placeholder="Search resources..." class="search-input" />
-            </IconField>
-        </div>
-        <VueFlow :nodes="filteredNodes" :edges="edges" :fit-view-on-init="true" class="vue-flow-container">
-            <Controls position="top-left" />
-            <template #node-custom="props">
-                <ResourceGraphNode :id="props.id" :data="props.data" />
-            </template>
-        </VueFlow>
+        <GraphToolbar
+            v-model:searchQuery="searchQuery"
+            :view-mode="selectedViewMode"
+            :health-filter="selectedHealthFilter"
+            :category="selectedCategory"
+            :category-options="categoryOptions"
+            :layout-direction="selectedLayoutDirection"
+            :is-group-pods="isGroupPods"
+            @update:view-mode="setViewMode"
+            @update:health-filter="setHealthFilter"
+            @update:category="onCategoryChange"
+            @toggle-layout="toggleLayoutDirection"
+            @toggle-group-pods="toggleGroupPods"
+            @toggle-expand-all="toggleExpandCollapseAll"
+            @fit-view="onFitView"
+            @refresh="getGraphData"
+        />
 
-        <Drawer v-model:visible="isDescribeVisible" position="right" class="resource-details-drawer"
-            :style="{ width: '50vw' }">
-            <template #header>
-                <div class="drawer-header">
-                    <h3>{{ selectedNode?.data?.name }}</h3>
-                    <span class="resource-type">{{ selectedNode?.data?.resourceType }}</span>
+        <!-- Active Filter Notification Bar -->
+        <div v-if="hiddenFilterCount > 0" class="filter-indicator-bar">
+            <span>
+                <i class="pi pi-filter me-1" />
+                <strong>{{ hiddenFilterCount }}</strong> resource(s) hidden by active filters
+            </span>
+            <Button label="Reset Filters" size="small" text class="clear-filters-btn" @click="resetAllFilters" />
+        </div>
+
+        <!-- Main Graph Canvas Area -->
+        <div class="graph-canvas-wrapper">
+            <VueFlow
+                id="main-resource-graph"
+                :nodes="filteredNodes"
+                :edges="displayedEdges"
+                :fit-view-on-init="true"
+                class="vue-flow-container"
+            >
+                <Controls position="top-left" />
+                <template #node-custom="props">
+                    <ResourceGraphNode
+                        :id="props.id"
+                        :data="props.data"
+                        @toggle-collapse="onToggleCollapse"
+                        @select-pod="onSelectPod"
+                        @action="onNodeAction"
+                    />
+                </template>
+            </VueFlow>
+
+            <!-- Loading Spinner Overlay -->
+            <div v-if="isLoading" class="graph-loading-overlay">
+                <ProgressSpinner style="width: 50px; height: 50px" strokeWidth="4" fill="transparent" animationDuration=".8s" />
+                <span class="loading-text">Loading cluster topology...</span>
+            </div>
+
+            <!-- Empty State Overlay -->
+            <div v-if="!isLoading && nodes.length === 0" class="graph-empty-overlay">
+                <i class="pi pi-sitemap empty-icon" />
+                <h3 class="empty-title">No resources found</h3>
+                <p class="empty-desc">
+                    No Kubernetes resources matched the current filters in namespace <strong>{{ globalStore.namespace || 'default' }}</strong>
+                </p>
+                <Button label="Refresh Graph" icon="pi pi-refresh" size="small" @click="getGraphData" />
+            </div>
+        </div>
+
+        <!-- Delete Resource Confirmation Dialog -->
+        <Dialog
+            v-model:visible="isDeleteDialogVisible"
+            modal
+            header="Delete Resource"
+            :style="{ width: '420px' }"
+        >
+            <div class="delete-dialog-body">
+                <i class="pi pi-exclamation-triangle delete-warn-icon" />
+                <div>
+                    <p class="delete-warn-text">
+                        Are you sure you want to delete <strong>{{ deleteCandidate?.type }}/{{ deleteCandidate?.name }}</strong>?
+                    </p>
+                    <p class="delete-subtext text-muted">
+                        Namespace: <strong>{{ globalStore.namespace }}</strong><br>
+                        This action cannot be undone.
+                    </p>
                 </div>
+            </div>
+            <template #footer>
+                <Button label="Cancel" text severity="secondary" @click="isDeleteDialogVisible = false" />
+                <Button label="Delete" severity="danger" icon="pi pi-trash" @click="confirmDelete" />
             </template>
-            <Tabs v-model:value="activeTab" class="details-tabs">
-                <TabList>
-                    <Tab value="0">Describe</Tab>
-                    <Tab value="1">YAML</Tab>
-                </TabList>
-                <TabPanels class="details-tab-panels">
-                    <TabPanel value="0" class="details-tab-panel">
-                        <div class="resource-details-content">
-                            <v-ace-editor v-model:value="describeOutput" readonly lang="text" theme="cloud_editor_dark"
-                                class="ace-editor-full" />
-                        </div>
-                    </TabPanel>
-                    <TabPanel value="1" class="details-tab-panel">
-                        <div class="resource-details-content">
-                            <v-ace-editor v-model:value="yamlOutput" readonly lang="yaml" theme="cloud_editor_dark"
-                                class="ace-editor-full" />
-                        </div>
-                    </TabPanel>
-                </TabPanels>
-            </Tabs>
-        </Drawer>
+        </Dialog>
+
+        <!-- Resource Details Drawer -->
+        <ResourceDetailsDrawer
+            v-model:visible="isDescribeVisible"
+            v-model:activeTab="activeTab"
+            :selected-node="selectedNode"
+            :describe-output="describeOutput"
+            :yaml-output="yamlOutput"
+        />
     </div>
 </template>
 
@@ -49,194 +105,507 @@
 import { onMounted, onUnmounted, ref, computed, watch } from 'vue';
 import { VueFlow, useVueFlow } from '@vue-flow/core';
 import { Controls } from '@vue-flow/controls';
-import { MessageTypes } from '@common/messageTypes';
 import { globalStore } from '../../store/store';
-import { parseGraphData } from '../../utils/graph-parser';
+import { parseGraphData, type ParseGraphResult } from '../../utils/graph-parser';
 import type { Node, Edge } from '@vue-flow/core';
-import ELK from 'elkjs/lib/elk.bundled.js';
 import ResourceGraphNode from './ResourceGraphNode.vue';
-import InputText from 'primevue/inputtext';
-import IconField from 'primevue/iconfield';
-import InputIcon from 'primevue/inputicon';
-import Drawer from 'primevue/drawer';
-import Tabs from 'primevue/tabs';
-import TabList from 'primevue/tablist';
-import Tab from 'primevue/tab';
-import TabPanels from 'primevue/tabpanels';
-import TabPanel from 'primevue/tabpanel';
-import { VAceEditor } from 'vue3-ace-editor';
+import GraphToolbar, { type HealthFilter } from './GraphToolbar.vue';
+import ResourceDetailsDrawer from './ResourceDetailsDrawer.vue';
+import {
+    getDescendantIds,
+    getTransitiveAncestors,
+    getTransitiveDescendants,
+    layoutGraphElements,
+    matchesCategory,
+} from './useGraphLayout';
+import Button from 'primevue/button';
+import Dialog from 'primevue/dialog';
+import ProgressSpinner from 'primevue/progressspinner';
+import { useToast } from 'primevue/usetoast';
 
-import '@vue-flow/controls/dist/style.css'
+import '@vue-flow/controls/dist/style.css';
 import { EDGE_STYLE } from './graphConstants';
 import { HelperUtils } from '@src/utils/helpers';
+import type { PodSummary, GraphViewMode, LayoutDirection } from '../../types/graph.type';
+import { rpcCall } from '@src/services/rpcClient';
+
+const toast = useToast();
+
+const rawGraphResources = ref<Record<string, any>>({});
+const allParsedNodes = ref<Node[]>([]);
+const allParsedEdges = ref<Edge[]>([]);
+const parentToChildrenMap = ref<Record<string, string[]>>({});
+const childToParentsMap = ref<Record<string, string[]>>({});
 
 const nodes = ref<Node[]>([]);
-const edges = ref<Edge[]>([]);
+const displayedEdges = ref<Edge[]>([]);
+
+const isLoading = ref(false);
 const isDescribeVisible = ref(false);
+const isDeleteDialogVisible = ref(false);
+const deleteCandidate = ref<{ type: string; name: string } | null>(null);
+
 const describeOutput = ref('');
 const yamlOutput = ref('');
 const searchQuery = ref('');
 const selectedNode = ref<Node | null>(null);
-const activeTab = ref('0');
+const activeTab = ref('overview');
 
-const { onPaneClick, onNodeClick, getConnectedEdges } = useVueFlow();
+const isGroupPods = ref(true);
+const selectedViewMode = ref<GraphViewMode>('workload');
+const selectedLayoutDirection = ref<LayoutDirection>('TB');
+const collapsedNodeIds = ref<Set<string>>(new Set());
 
-const elk = new ELK();
+const selectedHealthFilter = ref<HealthFilter>('all');
+const selectedCategory = ref<string>('all');
+
+const categoryOptions = [
+    { label: 'All Kinds', value: 'all' },
+    { label: 'Workloads', value: 'workloads' },
+    { label: 'Networking', value: 'networking' },
+    { label: 'Config & Storage', value: 'config' },
+    { label: 'CRDs', value: 'crds' },
+];
+
+const { onPaneClick, onNodeClick, getConnectedEdges, fitView } = useVueFlow({ id: 'main-resource-graph' });
 
 const filteredNodes = computed(() => {
     if (!searchQuery.value) {
-        // Explicitly reset opacity to 1 for all nodes when search is empty
-        return nodes.value.map(node => ({
+        return nodes.value.map((node) => ({
             ...node,
-            style: {
-                ...node.style,
-                opacity: 1,
-            }
+            style: { ...node.style, opacity: 1 },
         }));
     }
     const query = searchQuery.value.toLowerCase();
-    return nodes.value.map(node => {
-        const isMatch = node.data.name.toLowerCase().includes(query) ||
-            node.data.resourceType.toLowerCase().includes(query);
+    return nodes.value.map((node) => {
+        const name = (node.data.name || '').toLowerCase();
+        const type = (node.data.resourceType || '').toLowerCase();
+        const isMatch = name.includes(query) || type.includes(query);
         return {
             ...node,
-            style: {
-                ...node.style,
-                opacity: isMatch ? 1 : 0.2,
-            }
+            style: { ...node.style, opacity: isMatch ? 1 : 0.2 },
         };
     });
 });
 
-const getLayoutedElements = async (nodes: Node[], edges: Edge[]) => {
-    const graph = {
-        id: 'root',
-        layoutOptions: {
-            'elk.algorithm': 'layered',
-            'elk.direction': 'DOWN',
-            'elk.spacing.nodeNode': '80',
-            'elk.layered.spacing.nodeNodeBetweenLayers': '100',
-            'elk.layered.nodePlacement.strategy': 'BRANDES_KOEPF'
-        },
-        children: nodes.map((node) => ({
-            id: node.id,
-            width: (HelperUtils.approximateTextWidth(node.data.name, node.data.resourceType) + 40), // approximate width
-            height: 80, // approximate height
-        })),
-        edges: edges.map((edge) => ({
-            id: edge.id,
-            sources: [edge.source],
-            targets: [edge.target]
-        })),
-    };
+const hiddenFilterCount = computed(() => {
+    return Math.max(0, allParsedNodes.value.length - nodes.value.length);
+});
 
-    const { children } = await elk.layout(graph);
-
-    return {
-        nodes: nodes.map((node) => {
-            const layoutNode = children?.find((n) => n.id === node.id);
-            return {
-                ...node,
-                position: { x: layoutNode?.x || 0, y: layoutNode?.y || 0 },
-            };
-        }),
-        edges: edges,
-    };
+const resetEdgeStyles = () => {
+    displayedEdges.value = displayedEdges.value.map((edge) => ({
+        ...edge,
+        style: edge.data?.originalStyle || edge.style || { ...EDGE_STYLE.default },
+    }));
 };
 
-const getGraphData = () => {
-    tsvscode?.postMessage({
-        type: MessageTypes.GET_GRAPH_RESOURCES,
-        namespace: globalStore.namespace,
-        context: globalStore.context,
+const updateGraphLayout = async () => {
+    const isLR = selectedLayoutDirection.value === 'LR';
+
+    const hiddenCollapsedIds = new Set<string>();
+    collapsedNodeIds.value.forEach((parentId) => {
+        getDescendantIds(parentId, parentToChildrenMap.value).forEach((id) => hiddenCollapsedIds.add(id));
     });
-};
 
-const describeResource = (resourceType: string, resourceName: string) => {
-    tsvscode?.postMessage({
-        type: MessageTypes.DESCRIBE_RESOURCE,
-        resourceType,
-        resourceName,
-        namespace: globalStore.namespace,
-        context: globalStore.context,
-    });
-};
+    const visibleNodes = allParsedNodes.value
+        .filter((n) => {
+            if (hiddenCollapsedIds.has(n.id)) return false;
 
-const getResourceYaml = (resourceType: string, resourceName: string) => {
-    yamlOutput.value = 'Loading YAML...';
-    tsvscode?.postMessage({
-        type: MessageTypes.RUN_CMD_RESULT,
-        subType: 'resourceYaml',
-        command: `kubectl get ${resourceType} ${resourceName} -n ${globalStore.namespace} --context=${globalStore.context} -o yaml`
-    });
-};
+            if (selectedViewMode.value === 'workload') {
+                if (selectedHealthFilter.value !== 'all') {
+                    const health = n.data.health?.status || 'healthy';
+                    if (health !== selectedHealthFilter.value) return false;
+                }
 
-const onMessage = async (event: MessageEvent) => {
-    if (event.data.type === MessageTypes.GRAPH_RESOURCES_RESULT) {
-        const { nodes: parsedNodes, edges: parsedEdges } = parseGraphData(event.data.data);
-        const layoutedElements = await getLayoutedElements(parsedNodes, parsedEdges);
-        nodes.value = layoutedElements.nodes;
-        edges.value = layoutedElements.edges.map((edge) => ({
-            ...edge,
-            style: { ...EDGE_STYLE.default }
+                if (selectedCategory.value !== 'all') {
+                    if (!matchesCategory(n.data.resourceType, selectedCategory.value)) return false;
+                }
+            }
+
+            return true;
+        })
+        .map((n) => ({
+            ...n,
+            data: {
+                ...n.data,
+                layoutDirection: selectedLayoutDirection.value,
+                viewMode: selectedViewMode.value,
+                isCollapsed: collapsedNodeIds.value.has(n.id),
+            },
         }));
+
+    const visibleNodeIdSet = new Set(visibleNodes.map((n) => n.id));
+    const visibleEdges = allParsedEdges.value.filter(
+        (e) => visibleNodeIdSet.has(e.source) && visibleNodeIdSet.has(e.target)
+    );
+
+    const layouted = await layoutGraphElements(visibleNodes, visibleEdges, isLR);
+    nodes.value = layouted.nodes;
+    displayedEdges.value = layouted.edges.map((edge) => ({
+        ...edge,
+        style: edge.data?.originalStyle || edge.style || { ...EDGE_STYLE.default },
+    }));
+};
+
+const processParsedGraph = async (parseResult: ParseGraphResult) => {
+    allParsedNodes.value = parseResult.nodes;
+    allParsedEdges.value = parseResult.edges;
+    parentToChildrenMap.value = parseResult.parentToChildren;
+    childToParentsMap.value = parseResult.childToParents;
+
+    const validIds = new Set(parseResult.nodes.map((n) => n.id));
+    const nextCollapsed = new Set<string>();
+    collapsedNodeIds.value.forEach((id) => {
+        if (validIds.has(id)) nextCollapsed.add(id);
+    });
+    collapsedNodeIds.value = nextCollapsed;
+
+    await updateGraphLayout();
+};
+
+const getGraphData = async () => {
+    isLoading.value = true;
+    try {
+        const resources = await rpcCall('kube.getGraphResources', {
+            namespace: globalStore.namespace || 'default',
+            context: globalStore.context || '',
+        });
+        rawGraphResources.value = resources;
+        const parsed = parseGraphData(resources, {
+            groupPods: isGroupPods.value,
+            viewMode: selectedViewMode.value,
+        });
+        await processParsedGraph(parsed);
+    } catch (err) {
+        toast.add({
+            severity: 'error',
+            summary: 'Failed to load graph resources',
+            detail: err instanceof Error ? err.message : String(err),
+            life: 4000,
+        });
+    } finally {
+        isLoading.value = false;
     }
-    if (event.data.type === MessageTypes.DESCRIBE_RESOURCE_RESULT) {
-        describeOutput.value = event.data.data;
-        isDescribeVisible.value = true;
+};
+
+const setViewMode = async (mode: GraphViewMode) => {
+    selectedViewMode.value = mode;
+    collapsedNodeIds.value.clear();
+    if (rawGraphResources.value) {
+        const parsed = parseGraphData(rawGraphResources.value, {
+            groupPods: isGroupPods.value,
+            viewMode: selectedViewMode.value,
+        });
+        await processParsedGraph(parsed);
+        onFitView();
     }
-    if (event.data.type === 'resourceYaml') {
-        yamlOutput.value = event.data.data;
+};
+
+const toggleLayoutDirection = async () => {
+    selectedLayoutDirection.value = selectedLayoutDirection.value === 'TB' ? 'LR' : 'TB';
+    await updateGraphLayout();
+    onFitView();
+};
+
+const setHealthFilter = async (filter: HealthFilter) => {
+    selectedHealthFilter.value = filter;
+    await updateGraphLayout();
+};
+
+const onCategoryChange = async (cat: string) => {
+    selectedCategory.value = cat;
+    await updateGraphLayout();
+};
+
+const resetAllFilters = async () => {
+    selectedHealthFilter.value = 'all';
+    selectedCategory.value = 'all';
+    collapsedNodeIds.value.clear();
+    searchQuery.value = '';
+    await updateGraphLayout();
+    onFitView();
+};
+
+const toggleGroupPods = async () => {
+    isGroupPods.value = !isGroupPods.value;
+    collapsedNodeIds.value.clear();
+    if (rawGraphResources.value) {
+        const parsed = parseGraphData(rawGraphResources.value, {
+            groupPods: isGroupPods.value,
+            viewMode: selectedViewMode.value,
+        });
+        await processParsedGraph(parsed);
+    }
+};
+
+const onToggleCollapse = async (nodeId: string) => {
+    if (collapsedNodeIds.value.has(nodeId)) {
+        collapsedNodeIds.value.delete(nodeId);
+    } else {
+        collapsedNodeIds.value.add(nodeId);
+    }
+    await updateGraphLayout();
+};
+
+const toggleExpandCollapseAll = async () => {
+    if (collapsedNodeIds.value.size > 0) {
+        collapsedNodeIds.value.clear();
+    } else {
+        Object.keys(parentToChildrenMap.value).forEach((parentId) => {
+            if (parentToChildrenMap.value[parentId]?.length > 0) {
+                collapsedNodeIds.value.add(parentId);
+            }
+        });
+    }
+    await updateGraphLayout();
+};
+
+const onFitView = () => {
+    fitView({ padding: 0.2, duration: 400 });
+};
+
+const describeResource = async (resourceType: string, resourceName: string) => {
+    describeOutput.value = 'Loading describe output...';
+    try {
+        const result = await rpcCall('kube.describeResource', {
+            resourceType,
+            name: resourceName,
+            namespace: globalStore.namespace ?? undefined,
+            context: globalStore.context ?? undefined,
+        });
+        describeOutput.value = result || '';
+    } catch (err) {
+        describeOutput.value = err instanceof Error ? err.message : String(err);
+    }
+};
+
+const getResourceYaml = async (resourceType: string, resourceName: string) => {
+    yamlOutput.value = 'Loading YAML...';
+    try {
+        const result = await rpcCall('kube.getResource', {
+            resourceType,
+            name: resourceName,
+            namespace: globalStore.namespace ?? undefined,
+            context: globalStore.context ?? undefined,
+            output: 'yaml',
+        });
+        yamlOutput.value = typeof result === 'string' ? result : JSON.stringify(result, null, 2);
+    } catch (err) {
+        yamlOutput.value = err instanceof Error ? err.message : String(err);
+    }
+};
+
+const onSelectPod = (pod: PodSummary) => {
+    selectedNode.value = {
+        id: `Pod/${pod.name}`,
+        data: {
+            resourceType: 'Pod',
+            name: pod.name,
+            status: pod.raw?.status,
+            spec: pod.raw?.spec,
+            metadata: pod.raw?.metadata,
+            health: {
+                status: pod.health,
+                reason: pod.healthReason,
+            },
+            restarts: pod.restarts,
+        },
+        position: { x: 0, y: 0 },
+    };
+    activeTab.value = 'overview';
+    isDescribeVisible.value = true;
+    describeResource('Pod', pod.name);
+};
+
+const onNodeAction = async (action: { type: string; node: any; [key: string]: any }) => {
+    const node = action.node;
+    const type = node.resourceType;
+    const name = node.name;
+    const ns = globalStore.namespace ?? undefined;
+    const ctx = globalStore.context ?? undefined;
+
+    switch (action.type) {
+        case 'logs': {
+            selectedNode.value = { id: `${type}/${name}`, data: node, position: { x: 0, y: 0 } };
+            activeTab.value = 'logs';
+            isDescribeVisible.value = true;
+            break;
+        }
+        case 'terminal': {
+            const baseCmd = HelperUtils.buildKubectlTerminalCommand(['exec', '-it', name]);
+            await rpcCall('terminal.run', { command: `${baseCmd} -- sh -c "bash || sh"` });
+            break;
+        }
+        case 'restart': {
+            try {
+                await rpcCall('kube.rolloutRestart', { resourceType: type, name, namespace: ns, context: ctx });
+                toast.add({ severity: 'success', summary: 'Rollout restarted', detail: `${type}/${name} restarted`, life: 3000 });
+                getGraphData();
+            } catch (err) {
+                toast.add({ severity: 'error', summary: 'Restart failed', detail: err instanceof Error ? err.message : String(err), life: 4000 });
+            }
+            break;
+        }
+        case 'scale-confirm': {
+            const replicas = Number(action.replicas);
+            try {
+                await rpcCall('kube.scaleWorkload', { resourceType: type, name, replicas, namespace: ns, context: ctx });
+                toast.add({ severity: 'success', summary: 'Workload scaled', detail: `${type}/${name} scaled to ${replicas} replica(s)`, life: 3000 });
+                getGraphData();
+            } catch (err) {
+                toast.add({ severity: 'error', summary: 'Scale failed', detail: err instanceof Error ? err.message : String(err), life: 4000 });
+            }
+            break;
+        }
+        case 'portfwd-confirm': {
+            const mapping = action.portMapping || '8080:80';
+            const target = type.toLowerCase() === 'service' ? `svc/${name}` : name;
+            const cmd = HelperUtils.buildKubectlTerminalCommand(['port-forward', target, mapping]);
+            await rpcCall('terminal.run', { command: cmd });
+            break;
+        }
+        case 'describe': {
+            selectedNode.value = { id: `${type}/${name}`, data: node, position: { x: 0, y: 0 } };
+            activeTab.value = 'describe';
+            isDescribeVisible.value = true;
+            describeResource(type, name);
+            break;
+        }
+        case 'yaml': {
+            selectedNode.value = { id: `${type}/${name}`, data: node, position: { x: 0, y: 0 } };
+            activeTab.value = 'yaml';
+            getResourceYaml(type, name);
+            isDescribeVisible.value = true;
+            break;
+        }
+        case 'delete': {
+            deleteCandidate.value = { type, name };
+            isDeleteDialogVisible.value = true;
+            break;
+        }
+    }
+};
+
+const confirmDelete = async () => {
+    if (!deleteCandidate.value) return;
+    const { type, name } = deleteCandidate.value;
+    isDeleteDialogVisible.value = false;
+    deleteCandidate.value = null;
+    try {
+        await rpcCall('kube.deleteResource', {
+            resourceType: type,
+            name,
+            namespace: globalStore.namespace ?? undefined,
+            context: globalStore.context ?? undefined,
+        });
+        toast.add({ severity: 'success', summary: 'Resource deleted', detail: `${type}/${name} deleted`, life: 3000 });
+        getGraphData();
+    } catch (err) {
+        toast.add({ severity: 'error', summary: 'Delete failed', detail: err instanceof Error ? err.message : String(err), life: 4000 });
     }
 };
 
 onNodeClick((event) => {
     const node = event.node;
-    if (!node) return;
+    if (!node || node.data.isPodGroup || node.data.isExternalTraffic || node.data.isInternalTraffic) return;
 
     selectedNode.value = node;
-    activeTab.value = '0'; // Reset to Describe tab
+    activeTab.value = 'overview';
+    isDescribeVisible.value = true;
 
-    // Highlighting edges
-    const connectedEdges = getConnectedEdges(node.id);
-    edges.value = edges.value.map((edge) => {
-        if (connectedEdges.some(e => e.id === edge.id)) {
+    if (selectedViewMode.value === 'traffic') {
+        const ancestors = getTransitiveAncestors(node.id, childToParentsMap.value);
+        const descendants = getTransitiveDescendants(node.id, parentToChildrenMap.value);
+        const pipelineNodes = new Set([node.id, ...ancestors, ...descendants]);
+
+        displayedEdges.value = displayedEdges.value.map((edge) => {
+            const isPipelineEdge = pipelineNodes.has(edge.source) && pipelineNodes.has(edge.target);
+            if (isPipelineEdge) {
+                const color = edge.data?.trafficColor || '#38bdf8';
+                return {
+                    ...edge,
+                    style: {
+                        ...(edge.data?.originalStyle || {}),
+                        stroke: color,
+                        strokeWidth: 3.5,
+                        filter: 'drop-shadow(0 0 5px rgba(56, 189, 248, 0.7))',
+                    },
+                };
+            }
             return {
                 ...edge,
-                style: { ...EDGE_STYLE.selected }
+                style: { ...(edge.data?.originalStyle || {}), opacity: 0.15 },
+            };
+        });
+    } else {
+        const connectedEdges = getConnectedEdges(node.id);
+        displayedEdges.value = displayedEdges.value.map((edge) => {
+            const isConnected = connectedEdges.some((e) => e.id === edge.id);
+            if (isConnected) {
+                return {
+                    ...edge,
+                    style: { ...(edge.data?.originalStyle || {}), stroke: '#38bdf8', strokeWidth: 2.5 },
+                };
             }
-        }
-        return {
-            ...edge,
-            style: { ...EDGE_STYLE.default }
-        }
-    });
+            return {
+                ...edge,
+                style: { ...(edge.data?.originalStyle || {}), opacity: 0.2 },
+            };
+        });
+    }
 
-    // Trigger describe
     describeResource(node.data.resourceType, node.data.name);
 });
 
-// Watch for tab change to fetch YAML
 watch(activeTab, (newTab) => {
-    if (newTab === '1' && selectedNode.value) {
+    if (newTab === 'yaml' && selectedNode.value && !selectedNode.value.data.isExternalTraffic && !selectedNode.value.data.isInternalTraffic) {
         getResourceYaml(selectedNode.value.data.resourceType, selectedNode.value.data.name);
+    }
+    if (newTab === 'describe' && selectedNode.value && !selectedNode.value.data.isExternalTraffic && !selectedNode.value.data.isInternalTraffic) {
+        describeResource(selectedNode.value.data.resourceType, selectedNode.value.data.name);
     }
 });
 
 onPaneClick(() => {
-    edges.value = edges.value.map((edge) => ({
-        ...edge,
-        style: { ...EDGE_STYLE.default }
-    }));
+    resetEdgeStyles();
 });
 
+const onKeyDown = (event: KeyboardEvent) => {
+    const target = event.target as HTMLElement;
+    const tagName = target?.tagName?.toLowerCase();
+    if (tagName === 'input' || tagName === 'textarea' || target?.closest('.ace_editor') || target?.isContentEditable) {
+        return;
+    }
+
+    if (event.key === 'Escape') {
+        isDescribeVisible.value = false;
+        isDeleteDialogVisible.value = false;
+        resetEdgeStyles();
+    } else if (event.key === 'f' || event.key === 'F') {
+        event.preventDefault();
+        onFitView();
+    } else if (event.key === 'g' || event.key === 'G') {
+        event.preventDefault();
+        toggleGroupPods();
+    } else if (event.key === 'h' || event.key === 'H') {
+        event.preventDefault();
+        toggleLayoutDirection();
+    } else if (event.key === '1') {
+        event.preventDefault();
+        setViewMode('workload');
+    } else if (event.key === '2') {
+        event.preventDefault();
+        setViewMode('traffic');
+    }
+};
+
 onMounted(() => {
-    window.addEventListener('message', onMessage);
+    window.addEventListener('keydown', onKeyDown);
     getGraphData();
 });
 
 onUnmounted(() => {
-    window.removeEventListener('message', onMessage);
+    window.removeEventListener('keydown', onKeyDown);
 });
 </script>
 
@@ -252,91 +621,111 @@ onUnmounted(() => {
     background-color: var(--bg-color, #121212);
 }
 
-.graph-toolbar {
-    padding: 1rem;
-    background-color: var(--surface-card, #1e1e1e);
-    border-bottom: 1px solid var(--surface-border, #333);
+.filter-indicator-bar {
+    background: rgba(59, 130, 246, 0.12);
+    border-bottom: 1px solid rgba(59, 130, 246, 0.25);
+    padding: 4px 1rem;
     display: flex;
-    gap: 1rem;
     align-items: center;
+    justify-content: space-between;
+    font-size: 0.85rem;
+    color: #93c5fd;
 }
 
-.search-input {
-    width: 300px;
+.clear-filters-btn {
+    padding: 0 4px !important;
+    font-size: 0.8rem !important;
+    color: #60a5fa !important;
 }
 
 .vue-flow-container {
     flex-grow: 1;
+    height: 100%;
+    width: 100%;
 }
 
-/* Drawer Styles */
-.resource-details-drawer .p-drawer-content {
-    padding: 0 !important;
-    /* Remove default padding to maximize space */
-    display: flex;
-    flex-direction: column;
+.graph-canvas-wrapper {
+    position: relative;
+    flex-grow: 1;
+    width: 100%;
     height: 100%;
     overflow: hidden;
-    /* Prevent drawer body scroll */
 }
 
-.drawer-header {
+.graph-loading-overlay {
+    position: absolute;
+    inset: 0;
+    background: rgba(18, 18, 18, 0.7);
     display: flex;
     flex-direction: column;
-    gap: 0.25rem;
+    align-items: center;
+    justify-content: center;
+    gap: 1rem;
+    z-index: 20;
+    backdrop-filter: blur(2px);
 }
 
-.drawer-header h3 {
+.loading-text {
+    font-size: 0.95rem;
+    color: #94a3b8;
+    font-weight: 500;
+}
+
+.graph-empty-overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.75rem;
+    z-index: 10;
+    pointer-events: auto;
+    color: #94a3b8;
+    text-align: center;
+    padding: 2rem;
+}
+
+.empty-icon {
+    font-size: 3rem;
+    color: #475569;
+}
+
+.empty-title {
     margin: 0;
     font-size: 1.25rem;
+    color: #f1f5f9;
 }
 
-.resource-type {
-    font-size: 0.875rem;
-    color: #888;
-    text-transform: uppercase;
+.empty-desc {
+    margin: 0;
+    font-size: 0.9rem;
+    max-width: 400px;
 }
 
-/* Tabs Styles */
-.details-tabs {
+.delete-dialog-body {
     display: flex;
-    flex-direction: column;
-    flex-grow: 1;
-    height: 100%;
-    overflow: hidden;
+    align-items: flex-start;
+    gap: 1rem;
+    padding: 0.5rem 0;
 }
 
-.details-tab-panels {
-    flex-grow: 1;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-    padding: 0;
-    /* Remove default padding */
+.delete-warn-icon {
+    font-size: 2.2rem;
+    color: #ef4444;
+    flex-shrink: 0;
 }
 
-.details-tab-panel {
-    flex-grow: 1;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-    height: 100%;
+.delete-warn-text {
+    margin: 0 0 0.5rem 0;
+    font-size: 0.95rem;
+    color: #f1f5f9;
 }
 
-.resource-details-content {
-    flex-grow: 1;
-    background: #1e1e1e;
-    color: #e0e0e0;
-    overflow: hidden;
-    /* Let Ace Editor handle scrolling */
-    height: 100%;
-    display: flex;
-    flex-direction: column;
-}
-
-.ace-editor-full {
-    height: 100% !important;
-    width: 100% !important;
+.delete-subtext {
+    margin: 0;
+    font-size: 0.85rem;
+    color: #94a3b8;
 }
 
 pre {

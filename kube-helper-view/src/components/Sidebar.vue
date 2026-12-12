@@ -1,24 +1,80 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
-import { MessageTypes } from '@common/messageTypes';
-import { kubeCmds } from '../constants/commands';
 import type { KClusterConfig, KConfig } from '@apptypes/cluster.type';
+import type { PortForwardInfo } from '@common/rpcTypes';
 import type { MenuItem } from 'primevue/menuitem';
 import Menu from 'primevue/menu';
 import Button from 'primevue/button';
+import Tag from 'primevue/tag';
+import { useToast } from 'primevue/usetoast';
+import { rpcCall, usePushEvent } from '@src/services/rpcClient';
 
-
+const toast = useToast();
 const kubeConfig = ref<null | KConfig>(null);
 const kubeContexts = ref<null | KClusterConfig[]>(null);
+const portForwards = ref<PortForwardInfo[]>([]);
 
 const isError = ref(false);
-const getClusterDetails = () => {
-    tsvscode?.postMessage({
-        type: MessageTypes.RUN_CMD_RESULT,
-        subType: 'clusterDetails',
-        command: kubeCmds.getClusters
+
+const applyConfig = (configDetails: KConfig | null | undefined) => {
+    if (configDetails?.clusters?.length) {
+        const contextDetails: KClusterConfig[] = [];
+        configDetails.contexts.forEach(ctx => {
+            const clusterName = ctx.context.cluster;
+            const cluster = configDetails.clusters.find(c => c.name === clusterName);
+            contextDetails.push({
+                clusterName: clusterName,
+                server: cluster?.cluster?.server,
+                contextName: ctx.name,
+                user: ctx.context.user,
+                active: ctx.name === configDetails['current-context']
+            });
+        });
+        kubeContexts.value = [...contextDetails];
+        kubeConfig.value = configDetails;
+    } else {
+        kubeConfig.value = null;
+        kubeContexts.value = null;
+    }
+};
+
+const getClusterDetails = async () => {
+    try {
+        const configDetails = (await rpcCall('kube.getConfig')) as KConfig;
+        isError.value = false;
+        applyConfig(configDetails);
+    } catch (err) {
+        isError.value = true;
+        console.error('Failed to load kubeconfig:', err);
+    }
+};
+
+const loadPortForwards = async () => {
+    try {
+        portForwards.value = await rpcCall('portForward.list');
+    } catch (err) {
+        console.error('Failed to load port forwards:', err);
+    }
+};
+
+const openPortForwardBrowser = async (localPort: number) => {
+    await rpcCall('portForward.openBrowser', { localPort });
+};
+
+const copyPortForwardUrl = async (localPort: number) => {
+    const url = `http://localhost:${localPort}`;
+    await navigator.clipboard.writeText(url);
+    toast.add({
+        severity: 'info',
+        summary: 'URL copied',
+        detail: url,
+        life: 2000
     });
-}
+};
+
+const stopPortForward = async (id: string) => {
+    await rpcCall('portForward.stop', { id });
+};
 
 // Kebab menu refs: one Menu ref per context card, keyed by contextName
 const contextMenuRefs = ref<Record<string, InstanceType<typeof Menu> | null>>({});
@@ -39,66 +95,95 @@ const buildContextMenuItems = (contextName: string): MenuItem[] => [
     }
 ];
 
-const setDefaultContext = (contextName: string) => {
-    const command = kubeCmds.setDefaultContext.replace('{{contextName}}', contextName);
-    tsvscode?.postMessage({
-        type: MessageTypes.RUN_CMD_RESULT,
-        subType: 'setDefaultContext',
-        command: command
-    });
+const setDefaultContext = async (contextName: string) => {
+    try {
+        await rpcCall('kube.setDefaultContext', { contextName });
+        await getClusterDetails();
+    } catch (err) {
+        toast.add({
+            severity: 'error',
+            summary: 'Failed to switch context',
+            detail: err instanceof Error ? err.message : String(err),
+            life: 4000
+        });
+    }
 };
 
-window.addEventListener('message', (event) => {
-    if (event.data.type == "clusterDetails") {
-        if (event.data?.data?.error) {
-            isError.value = true;
-            return;
-        }
-        isError.value = false;
-        // TODO: Handle error
-        const configDetails = JSON.parse(event.data.data) as KConfig;
-        if (configDetails?.clusters?.length > 0) {
-            const contextDetails: KClusterConfig[] = [];
-            configDetails.contexts.forEach(ctx => {
-                const clusterName = ctx.context.cluster;
-                const cluster = configDetails.clusters.find(c => c.name === clusterName);
-                contextDetails.push({
-                    clusterName: clusterName,
-                    server: cluster?.cluster?.server,
-                    contextName: ctx.name,
-                    user: ctx.context.user,
-                    active: ctx.name === configDetails["current-context"]
-                });
-            });
-            kubeContexts.value = [...contextDetails];
-            kubeConfig.value = configDetails;
-        } else {
-            kubeConfig.value = null;
-            kubeContexts.value = null;
-        }
+usePushEvent('contextsRefreshed', (data) => {
+    if (data && data.error) {
+        isError.value = true;
+        return;
     }
-
-    if (event.data.type == "setDefaultContext") {
-        // Refresh the cluster list so the star updates
-        getClusterDetails();
-    }
+    isError.value = false;
+    applyConfig(data as KConfig);
 });
 
-const showClusterDetails = (contextName: string, clusterName: string) => {
-    tsvscode?.postMessage({
-        type: MessageTypes.SHOW_DETAILS,
-        clusterName: clusterName,
-        contextName: contextName
-    });
-}
+usePushEvent('portForwardsChanged', (forwards) => {
+    portForwards.value = forwards || [];
+});
+
+const showClusterDetails = async (contextName: string, clusterName: string) => {
+    try {
+        await rpcCall('ui.showClusterDetails', { clusterName, contextName });
+    } catch (err) {
+        toast.add({
+            severity: 'error',
+            summary: 'Failed to open cluster view',
+            detail: err instanceof Error ? err.message : String(err),
+            life: 4000
+        });
+    }
+};
 
 onMounted(() => {
     getClusterDetails();
-})
+    loadPortForwards();
+});
 </script>
 
 <template>
     <div class="sidebar">
+        <div v-if="portForwards.length > 0" class="port-forwards-panel mb-3 p-2">
+            <div class="fw-bold mb-2 d-flex align-items-center gap-2">
+                <i class="pi pi-link" />
+                <span>Active Port Forwards ({{ portForwards.length }})</span>
+            </div>
+            <div v-for="pf in portForwards" :key="pf.id" class="pf-item p-2 mb-2">
+                <div class="d-flex justify-content-between align-items-center">
+                    <span class="fw-semibold">localhost:{{ pf.localPort }}</span>
+                    <Tag :value="pf.status" :severity="pf.status === 'running' ? 'success' : pf.status === 'error' ? 'danger' : 'info'" />
+                </div>
+                <div class="text-muted pf-target">
+                    {{ pf.target }}:{{ pf.remotePort }} ({{ pf.namespace || 'default' }})
+                </div>
+                <div class="d-flex gap-1 mt-2">
+                    <Button
+                        icon="pi pi-external-link"
+                        size="small"
+                        text
+                        v-tooltip="'Open in Browser'"
+                        @click="openPortForwardBrowser(pf.localPort)"
+                    />
+                    <Button
+                        icon="pi pi-copy"
+                        size="small"
+                        text
+                        severity="secondary"
+                        v-tooltip="'Copy URL'"
+                        @click="copyPortForwardUrl(pf.localPort)"
+                    />
+                    <Button
+                        icon="pi pi-stop"
+                        size="small"
+                        text
+                        severity="danger"
+                        v-tooltip="'Stop'"
+                        @click="stopPortForward(pf.id)"
+                    />
+                </div>
+            </div>
+        </div>
+
         <template v-if="isError">
             <div class="error">
                 <div>Error fetching cluster details</div>
@@ -123,13 +208,11 @@ onMounted(() => {
                                         <div class="fs-2 fw-bold">{{ item.clusterName }}</div>
                                     </div>
                                     <div class="d-flex align-items-center gap-1">
-                                        <!-- Star for active/default context -->
                                         <i v-if="item.active"
                                             class="pi pi-star-fill"
                                             v-tooltip="'Default Context'"
                                             style="color: #ffff00" />
 
-                                        <!-- Three-dot kebab menu for non-active contexts -->
                                         <template v-if="!item.active">
                                             <Button
                                                 icon="pi pi-ellipsis-v"
@@ -172,6 +255,18 @@ onMounted(() => {
 .context-element{
     background: var(--p-dataview-content-background);
     border-radius: 0.5rem;
+}
+.port-forwards-panel {
+    background: var(--p-dataview-content-background);
+    border-radius: 0.5rem;
+}
+.pf-item {
+    border: 1px solid var(--surface-border, rgba(255, 255, 255, 0.1));
+    border-radius: 0.375rem;
+}
+.pf-target {
+    font-size: 0.8rem;
+    word-break: break-all;
 }
 .kebab-btn {
     opacity: 0.6;
