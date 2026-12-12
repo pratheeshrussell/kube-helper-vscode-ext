@@ -24,7 +24,7 @@ Run the following command to install the downloaded vsix file
 code --install-extension  kube-helper-<version>.vsix
 
 # like
-code --install-extension  kube-helper-0.0.1.vsix
+code --install-extension  kube-helper-0.0.7.vsix
 ```
 
 
@@ -40,6 +40,8 @@ code --install-extension  kube-helper-0.0.1.vsix
 - **Timeline & Event Tracking:** Real-time dashboard showing cluster overview and streaming Kubernetes events.
 - **Kubeconfig Context Management:** View context lists in the sidebar, identify the active context with a star indicator, and easily set other contexts as the active default context.
 - **ArgoCD Dashboard:** Browse ArgoCD Applications, Projects, and ApplicationSets. Check application health, sync status, initiate synchronization, refresh configurations, and inspect resources without needing the ArgoCD CLI.
+- **Helm Releases Dashboard:** Browse Helm releases, inspect values, manifests, and revision history, diff revisions, and roll back directly from VS Code (requires the helm CLI).
+- **CRD Explorer:** Browse Custom Resource Definitions (CRDs) and their instances.
 
 
 ![list namespaces](docs/feat_img_1.png)
@@ -47,8 +49,11 @@ code --install-extension  kube-helper-0.0.1.vsix
 ![view pod details](docs/feat_img_2.png)
 
 ## 🛠 Requirements
-
 This extension depends on the kubectl CLI. Make sure it's installed and accessible in your system's PATH.
+
+## Optional requirements
+- helm CLI (for Helm Releases) 
+- metrics-server (for live CPU/Memory metrics) 
 
 ## ⚙️ Extension Settings
 
@@ -59,6 +64,7 @@ Click on the side bar icon to activate the extension.
 | `kubeHelper.command.maxBuffer` | `50` | Max buffer size in MB for command execution (e.g., kubectl outputs). Increase this if you encounter "stdout maxBuffer exceeded" errors when fetching large resources. |
 | `kubeHelper.timeline.maxEvents` | `1000` | Maximum number of timeline events to retain in memory. Older events are automatically removed when this limit is reached. |
 | `kubeHelper.timeline.autoScroll` | `true` | Automatically scroll the timeline to show the latest events as they arrive. |
+| `kubeHelper.cluster.defaultTab` | `dashboard` | Default tab to open in the cluster view (`dashboard` or `namespaces`) |
 
 ## 🐞 Known Issues
 

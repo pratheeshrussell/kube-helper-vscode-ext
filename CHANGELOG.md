@@ -2,6 +2,15 @@
 
 All notable changes to the "kube-helper" extension will be documented in this file.
 
+## [0.0.7]
+### Added
+- Native VS Code YAML editing with dry-run validation and diff-before-apply, plus one-click resource diagnostics and RBAC-aware actions
+- Managed port-forwarding with sidebar/status bar controls and Command Palette context/namespace quick switchers
+- Expanded workload & ecosystem support: StatefulSets, DaemonSets, Jobs, CronJobs, HPA, NetworkPolicies, PDB, CRD Explorer, and Helm Releases management (history, diffs, rollback)
+- Live streaming logs (with pause, timestamps, JSON formatting, and download), live CPU/Memory metrics (metrics-server), and interactive Timeline filtering & deep linking
+- Improved Resource Graph, ArgoCD revision rollback/diffs, and upgraded breadcrumbs with tab deep-linking and configurable default cluster tab
+
+
 ## [0.0.6]
 ### Added
 - Kubeconfig Context Management
