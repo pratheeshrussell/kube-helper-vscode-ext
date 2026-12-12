@@ -27,26 +27,30 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { onMounted, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
 import { globalStore } from '../../store/store';
 import ArgoHeader from './ArgoHeader.vue';
 import ArgoAppList from './elementList/ArgoAppList.vue';
 import ArgoProjectList from './elementList/ArgoProjectList.vue';
 import ArgoAppSetList from './elementList/ArgoAppSetList.vue';
 
-const value = ref('apps');
+const route = useRoute();
+const value = ref(typeof route.query.tab === 'string' && route.query.tab ? route.query.tab : 'apps');
+
+watch(
+    () => route.query.tab,
+    (tab) => {
+        if (typeof tab === 'string' && tab) {
+            value.value = tab;
+        }
+    }
+);
 
 onMounted(() => {
-    // argo crd should always be the first element
-    globalStore.breadcrumbItems = [
-        {
-            label: "ArgoCD", navigateTo: 'argocdoverview',
-            params: {}, index: 0
-        }
-    ];
     // Force global namespace to null so we query --all-namespaces
-    globalStore.namespace = null;
-})
+    globalStore.setNamespace(null);
+});
 </script>
 
 <style scoped>

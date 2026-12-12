@@ -39,13 +39,14 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
 import { FilterMatchMode } from '@primevue/core/api';
-import { kubeCmds } from '../../../constants/commands';
-import { MessageTypes } from '@common/messageTypes';
-import { HelperUtils } from '../../../utils/helpers';
 import { useRoute } from 'vue-router';
+import { useToast } from 'primevue/usetoast';
 import type { SecretDataTableItem, SecretListType, SecretType } from '@src/types/secret.type';
+import { rpcCall } from '@src/services/rpcClient';
+import { globalStore } from '@src/store/store';
 
 const route = useRoute();
+const toast = useToast();
 
 const secretName = ref('');
 const secretListData = ref<SecretListType | null>(null);
@@ -57,77 +58,55 @@ const filters = ref({
 });
 const expandedRows = ref({});
 
-const getSecretData = () => {
-    loading.value = true;
-    tsvscode?.postMessage({
-        type: MessageTypes.RUN_CMD_RESULT,
-        subType: 'secretData',
-        command: HelperUtils.prepareCommand(
-            kubeCmds.getNamespacedResourceByName.replace("{{resType}}", 'secret')
-                .replace("{{resName}}", secretName.value)),
-    });
-}
-
-window.addEventListener('message', (event) => {
-    loading.value = false;
-    if (event.data.type == "secretData") {
-        let configDetails: SecretType | null = null;
-        const rawData = event.data.data;
-
-        if (rawData && rawData.error) {
-            console.error("Error fetching secret data:", rawData.errormessage || rawData.message);
-            secretTableData.value = [];
-            secretListData.value = null;
-            return;
-        }
-
-        try {
-            if (typeof rawData === 'string') {
-                configDetails = JSON.parse(rawData) as SecretType;
-            } else if (typeof rawData === 'object') {
-                configDetails = rawData as SecretType;
-            }
-
-            const decodeBase64 = (datastr: string) => {
-                try {
-                    return atob(datastr);
-                } catch (_e) {
-                    return '';
-                }
-            }
-
-            if (configDetails?.data && Object.keys(configDetails.data).length > 0) {
-                const tData = Object.entries(configDetails.data).map(([key, value]) => {
-                    const decodedValue = decodeBase64(value);
-                    return {
-                        key: key,
-                        value: value,
-                        decodedValue: decodedValue
-                    } as SecretDataTableItem;
-                });
-                secretTableData.value = [...tData];
-                secretListData.value = configDetails;
-            } else {
-                secretTableData.value = [];
-                secretListData.value = null;
-            }
-        } catch (error) {
-            console.error("Failed to parse secret data:", typeof rawData === 'object' ? JSON.stringify(rawData) : rawData, error);
-            secretTableData.value = [];
-            secretListData.value = null;
-        }
+const decodeBase64 = (datastr: string) => {
+    try {
+        return atob(datastr);
+    } catch (_e) {
+        return '';
     }
-});
+};
+
+const getSecretData = async () => {
+    loading.value = true;
+    try {
+        const configDetails = (await rpcCall('kube.getResource', {
+            resourceType: 'secret',
+            name: secretName.value,
+            namespace: globalStore.namespace ?? undefined,
+            context: globalStore.context ?? undefined
+        })) as SecretType;
+
+        if (configDetails?.data && Object.keys(configDetails.data).length > 0) {
+            const tData = Object.entries(configDetails.data).map(([key, value]) => ({
+                key: key,
+                value: value,
+                decodedValue: decodeBase64(value)
+            } as SecretDataTableItem));
+            secretTableData.value = [...tData];
+            secretListData.value = configDetails;
+        } else {
+            secretTableData.value = [];
+            secretListData.value = null;
+        }
+    } catch (err) {
+        secretTableData.value = [];
+        secretListData.value = null;
+        toast.add({
+            severity: 'error',
+            summary: 'Failed to load secret',
+            detail: err instanceof Error ? err.message : String(err),
+            life: 4000
+        });
+    } finally {
+        loading.value = false;
+    }
+};
 
 onMounted(() => {
-    if ((route.params.secretname !== null) &&
-        (typeof route.params.secretname === 'string')) {
+    if (route.params.secretname !== null && typeof route.params.secretname === 'string') {
         secretName.value = route.params.secretname;
         getSecretData();
     }
-
 });
-
-
 </script>
 <style scoped></style>

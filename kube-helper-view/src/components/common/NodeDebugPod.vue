@@ -38,12 +38,12 @@
 </template>
 
 <script setup lang="ts">
-import { MessageTypes } from '@common/messageTypes';
 import { HelperUtils } from '@src/utils/helpers';
+import { rpcCall } from '@src/services/rpcClient';
 import { onMounted, ref, watch } from 'vue';
 
 const inputprops = defineProps({
-    execCommand: {
+    nodeName: {
         type: String,
         required: true
     }
@@ -85,20 +85,18 @@ const acceptDialog = () => {
 };
 
 const generateExecCommand = () => {
-    tmpPodCommand.value = HelperUtils.prepareCommand(
-        inputprops.execCommand
-            .replace('{{image}}', selectedImage.value)
-            )
-}
+    tmpPodCommand.value = HelperUtils.buildKubectlTerminalCommand(
+        ['debug', `node/${inputprops.nodeName}`, '-it', `--image=${selectedImage.value}`],
+        { namespaced: false }
+    );
+};
 
-const sendExecCommand = () => {
-    if (!tmpPodCommand.value || tmpPodCommand.value.trim() == '') {
+const sendExecCommand = async () => {
+    if (!tmpPodCommand.value || tmpPodCommand.value.trim() === '') {
         return;
     }
 
-    tsvscode?.postMessage({
-        type: MessageTypes.RUN_CMD_TERMINAL,
-        subType: 'runnodeexec',
+    await rpcCall('terminal.run', {
         command: tmpPodCommand.value
     });
 };

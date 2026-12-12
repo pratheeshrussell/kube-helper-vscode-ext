@@ -20,20 +20,20 @@
 </template>
 
 <script setup lang="ts">
-import { MessageTypes } from '@common/messageTypes';
-import { HelperUtils } from '@src/utils/helpers';
 import { ref } from 'vue';
+import { useToast } from 'primevue/usetoast';
+import { rpcCall } from '@src/services/rpcClient';
+import { globalStore } from '@src/store/store';
 
 const inputprops = defineProps({
-    portfwdCommand: {
+    target: {
         type: String,
         required: true
     }
 });
 
+const toast = useToast();
 const isDialogVisible = ref(false);
-
-
 const resourcePort = ref(80);
 const hostPort = ref(8000);
 
@@ -46,12 +46,28 @@ const acceptDialog = () => {
     sendExecCommand();
 };
 
-const sendExecCommand = () => {
-    let portMapping = `${hostPort.value}:${resourcePort.value}`;
-    tsvscode?.postMessage({
-        type: MessageTypes.RUN_CMD_TERMINAL,
-        subType: 'runexec',
-        command: HelperUtils.prepareCommand(inputprops.portfwdCommand.replace('{{portmapping}}', portMapping))
-    });
+const sendExecCommand = async () => {
+    try {
+        await rpcCall('portForward.start', {
+            target: inputprops.target,
+            localPort: hostPort.value,
+            remotePort: resourcePort.value,
+            namespace: globalStore.namespace ?? undefined,
+            context: globalStore.context ?? undefined
+        });
+        toast.add({
+            severity: 'success',
+            summary: 'Port forward started',
+            detail: `localhost:${hostPort.value} -> ${inputprops.target}:${resourcePort.value}`,
+            life: 3000
+        });
+    } catch (err) {
+        toast.add({
+            severity: 'error',
+            summary: 'Port forward failed',
+            detail: err instanceof Error ? err.message : String(err),
+            life: 4000
+        });
+    }
 };
 </script>

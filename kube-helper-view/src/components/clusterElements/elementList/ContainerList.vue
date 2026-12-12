@@ -53,17 +53,16 @@
 
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
-
 import { FilterMatchMode } from '@primevue/core/api';
-import { kubeCmds } from '../../../constants/commands';
-import { MessageTypes } from '@common/messageTypes';
-import { HelperUtils } from '../../../utils/helpers';
 import { useRoute, useRouter } from 'vue-router';
+import { useToast } from 'primevue/usetoast';
 import type { Container, ContainerStatus, ContainerStatusState, ContainerTableItem, PodListTypeItem, TableContainerTypes } from '@src/types/podList.type';
+import { rpcCall } from '@src/services/rpcClient';
+import { globalStore } from '../../../store/store';
 
-
-const podName = ref<string| null>(null);
-const podData = ref<PodListTypeItem| null>(null);
+const toast = useToast();
+const podName = ref<string | null>(null);
+const podData = ref<PodListTypeItem | null>(null);
 const containerTableData = ref<ContainerTableItem[]>([]);
 const loading = ref(true);
 const filters = ref({
@@ -73,75 +72,82 @@ const filters = ref({
 const router = useRouter();
 const route = useRoute();
 
-const getPodDetails = () => {
-    if(podName.value == null){
+const getPodDetails = async () => {
+    if (podName.value == null) {
         return;
     }
     loading.value = true;
-    tsvscode?.postMessage({
-        type: MessageTypes.RUN_CMD_RESULT,
-        subType: 'getPodByName',
-        command: HelperUtils.prepareCommand(
-            kubeCmds.getNamespacedResourceByName.replace("{{resType}}", 'pod')
-            .replace("{{resName}}", podName.value))
-    });
-}
+    try {
+        const configDetails = (await rpcCall('kube.getResource', {
+            resourceType: 'pod',
+            name: podName.value,
+            namespace: globalStore.namespace ?? undefined,
+            context: globalStore.context ?? undefined
+        })) as PodListTypeItem;
 
-window.addEventListener('message', (event) => {
-    loading.value = false;
-    if(event.data.type == "getPodByName"){
-        // console.log('pod details ', podName.value);
-        // console.log('pod details ', event.data.data);
-        
-        const configDetails = JSON.parse(event.data.data) as PodListTypeItem;
         const localcontainerTableData: ContainerTableItem[] = [];
-        
-        if(configDetails?.spec && configDetails?.spec?.initContainers && configDetails?.spec?.initContainers?.length > 0){
-           const initItems:ContainerTableItem[] = extractTableData(
-            configDetails.spec.initContainers, 
-            configDetails.status?.initContainerStatuses!,
-            'init');
-           localcontainerTableData.push(...initItems);
+
+        if (configDetails?.spec?.initContainers && configDetails.spec.initContainers.length > 0) {
+            const initItems: ContainerTableItem[] = extractTableData(
+                configDetails.spec.initContainers,
+                configDetails.status?.initContainerStatuses || [],
+                'init'
+            );
+            localcontainerTableData.push(...initItems);
         }
-        if(configDetails?.spec && configDetails?.spec?.containers?.length > 0){
-            const containerItems:ContainerTableItem[] = extractTableData(
-                configDetails.spec.containers, 
-                configDetails.status?.containerStatuses!,
-                'container');
+        if (configDetails?.spec?.containers && configDetails.spec.containers.length > 0) {
+            const containerItems: ContainerTableItem[] = extractTableData(
+                configDetails.spec.containers,
+                configDetails.status?.containerStatuses || [],
+                'container'
+            );
             localcontainerTableData.push(...containerItems);
         }
-        if(localcontainerTableData.length > 0){
+        if (localcontainerTableData.length > 0) {
             containerTableData.value = [...localcontainerTableData];
             podData.value = configDetails;
-        }else{
+        } else {
             containerTableData.value = [];
             podData.value = null;
         }
+    } catch (err) {
+        containerTableData.value = [];
+        podData.value = null;
+        toast.add({
+            severity: 'error',
+            summary: 'Failed to load containers',
+            detail: err instanceof Error ? err.message : String(err),
+            life: 4000
+        });
+    } finally {
+        loading.value = false;
     }
-});
+};
 
 const gotoContainerDetails = (data: ContainerTableItem) => {
-    if(podName.value != null){
-        console.log('pod details ', data);
-        router.push({name: 'containeroverview', params: {
-            podname: podName.value,
-            container: data.name}});
+    if (podName.value != null) {
+        router.push({
+            name: 'containeroverview',
+            params: {
+                podname: podName.value,
+                container: data.name
+            }
+        });
     }
-}
+};
 
-const extractTableData = (containers: Container[],statuses: ContainerStatus[], type: TableContainerTypes):ContainerTableItem[] => {
-    //const timeAgo = new TimeAgo('en-US');
-    let tableData:ContainerTableItem[] = [];
-    if(containers?.length > 0){
+const extractTableData = (containers: Container[], statuses: ContainerStatus[], type: TableContainerTypes): ContainerTableItem[] => {
+    const tableData: ContainerTableItem[] = [];
+    if (containers?.length > 0) {
         containers.forEach(container => {
             const containerstatus = statuses.find(s => s.name === container.name);
             const state = containerstatus?.state;
-            let status: ContainerStatusState | null =null;
+            let status: ContainerStatusState | null = null;
             let reason: string | null = null;
             let exitcode: string | null = null;
-            if(state){
+            if (state) {
                 const activeState = Object.keys(state)[0];
-                if(activeState){
+                if (activeState) {
                     status = activeState as ContainerStatusState;
                     reason = (state as any)[activeState]?.reason;
                     exitcode = (state as any)[activeState]?.exitCode;
@@ -153,7 +159,7 @@ const extractTableData = (containers: Container[],statuses: ContainerStatus[], t
                     status: status ? status.toString() : '',
                     reason: reason ?? '',
                     exitcode: exitcode ?? ''
-                })
+                });
             }
         });
     }
@@ -162,13 +168,11 @@ const extractTableData = (containers: Container[],statuses: ContainerStatus[], t
 
 onMounted(() => {
     const curpodName = route.params.podname;
-    if(curpodName !== null && typeof curpodName === 'string'){
+    if (curpodName !== null && typeof curpodName === 'string') {
         podName.value = curpodName;
         getPodDetails();
     }
-    
 });
-
 </script>
 <style scoped>
 

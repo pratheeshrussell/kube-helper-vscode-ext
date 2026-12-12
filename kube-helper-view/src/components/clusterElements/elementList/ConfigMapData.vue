@@ -37,17 +37,18 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
 import { FilterMatchMode } from '@primevue/core/api';
-import { kubeCmds } from '../../../constants/commands';
-import { MessageTypes } from '@common/messageTypes';
-import { HelperUtils } from '../../../utils/helpers';
 import { useRoute } from 'vue-router';
+import { useToast } from 'primevue/usetoast';
+import { rpcCall } from '@src/services/rpcClient';
+import { globalStore } from '@src/store/store';
 
-import type { ConfigMapDataTableItem,ConfigMapType } from '@src/types/configMap';
+import type { ConfigMapDataTableItem, ConfigMapType } from '@src/types/configMap';
 
 const route = useRoute();
+const toast = useToast();
 
 const cmName = ref('');
-const cmData = ref<ConfigMapType| null>(null);
+const cmData = ref<ConfigMapType | null>(null);
 const cmTableData = ref<ConfigMapDataTableItem[]>([]);
 const loading = ref(true);
 const filters = ref({
@@ -56,48 +57,47 @@ const filters = ref({
 });
 const expandedRows = ref({});
 
-const getCmData = () => {
+const getCmData = async () => {
     loading.value = true;
-    tsvscode?.postMessage({
-        type: MessageTypes.RUN_CMD_RESULT,
-        subType: 'cmData',
-        command: HelperUtils.prepareCommand(kubeCmds.getNamespacedResourceByName
-        .replace("{{resType}}", 'configmap').replace("{{resName}}", cmName.value)),
-    });
-}
+    try {
+        const configDetails = (await rpcCall('kube.getResource', {
+            resourceType: 'configmap',
+            name: cmName.value,
+            namespace: globalStore.namespace ?? undefined,
+            context: globalStore.context ?? undefined
+        })) as ConfigMapType;
 
-window.addEventListener('message', (event) => {
-    loading.value = false;
-    if(event.data.type == "cmData"){
-        
-        // TODO: Handle error
-        const configDetails = JSON.parse(event.data.data) as ConfigMapType;
-        if(configDetails?.data && Object.keys(configDetails.data).length > 0){
-            const tData = Object.entries(configDetails.data).map(([key, value]) => {
-                return {
-                    key: key,
-                    value: value,
-                } as ConfigMapDataTableItem;
-            });
+        if (configDetails?.data && Object.keys(configDetails.data).length > 0) {
+            const tData = Object.entries(configDetails.data).map(([key, value]) => ({
+                key: key,
+                value: value,
+            } as ConfigMapDataTableItem));
             cmTableData.value = [...tData];
             cmData.value = configDetails;
-        }else{
+        } else {
             cmTableData.value = [];
             cmData.value = null;
         }
+    } catch (err) {
+        cmTableData.value = [];
+        cmData.value = null;
+        toast.add({
+            severity: 'error',
+            summary: 'Failed to load configmap',
+            detail: err instanceof Error ? err.message : String(err),
+            life: 4000
+        });
+    } finally {
+        loading.value = false;
     }
-});
+};
 
 onMounted(() => {
-    if((route.params.cmname !== null ) && 
-    (typeof route.params.cmname === 'string')){
+    if (route.params.cmname !== null && typeof route.params.cmname === 'string') {
         cmName.value = route.params.cmname;
         getCmData();
     }
-    
 });
-
-
 </script>
 <style scoped>
 

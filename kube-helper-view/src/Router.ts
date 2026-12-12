@@ -17,6 +17,7 @@ import RoleBindElement from "./components/clusterElements/RoleBindElement.vue";
 import SAElement from "./components/clusterElements/SAElement.vue";
 import ReplsetElement from "./components/clusterElements/ReplsetElement.vue";
 import DeploymentElement from "./components/clusterElements/DeploymentElement.vue";
+import GenericResourceElement from "./components/clusterElements/GenericResourceElement.vue";
 import ArgoDashboard from "./components/argoElements/ArgoDashboard.vue";
 import ArgoAppElement from "./components/argoElements/ArgoAppElement.vue";
 import ArgoProjectElement from "./components/argoElements/ArgoProjectElement.vue";
@@ -48,6 +49,7 @@ const routes: Readonly<RouteRecordRaw[]> = [
             { path: 'deployment/:depname', name: 'deploymentoverview', component: DeploymentElement },
 
             { path: 'node/:nodename', name: 'nodeoverview', component: NodeElement },
+            { path: 'resource/:kind/:name', name: 'genericresourceoverview', component: GenericResourceElement },
 
             { path: 'argocd', name: 'argocdoverview', component: ArgoDashboard },
             { path: 'argocd/app/:appname', name: 'argoappoverview', component: ArgoAppElement },

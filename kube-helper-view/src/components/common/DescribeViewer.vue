@@ -18,14 +18,23 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from 'vue';
 import ace from 'ace-builds';
-import { MessageTypes } from '@common/messageTypes';
 import { HelperUtils } from '@src/utils/helpers';
 import { VAceEditor } from 'vue3-ace-editor';
+import { rpcCall } from '@src/services/rpcClient';
+import { globalStore } from '@src/store/store';
 
 const inputprops = defineProps({
-    describeCommand: {
+    resourceType: {
         type: String,
         required: true
+    },
+    resourceName: {
+        type: String,
+        required: true
+    },
+    namespaced: {
+        type: Boolean,
+        default: true
     }
 });
 
@@ -35,13 +44,21 @@ const searchTerm = ref('');
 const logData = ref('');
 const editor = ref<ace.Editor | null>(null);
 
-const getLogs = () => {
+const getLogs = async () => {
     loading.value = true;
-    tsvscode?.postMessage({
-        type: MessageTypes.RUN_CMD_RESULT,
-        subType: 'getDescribe',
-        command: HelperUtils.prepareCommand(inputprops.describeCommand)
-    });
+    try {
+        const result = await rpcCall('kube.describeResource', {
+            resourceType: inputprops.resourceType,
+            name: inputprops.resourceName,
+            namespace: inputprops.namespaced ? (globalStore.namespace ?? undefined) : undefined,
+            context: globalStore.context ?? undefined
+        });
+        logData.value = result || '';
+    } catch (err) {
+        logData.value = err instanceof Error ? err.message : String(err);
+    } finally {
+        loading.value = false;
+    }
 };
 
 function editorInit(aceEditor: any) {
@@ -52,6 +69,13 @@ function editorInit(aceEditor: any) {
 watch(searchTerm, () => {
     handleSearch(searchTerm.value);
 });
+
+watch(
+    () => [inputprops.resourceType, inputprops.resourceName, inputprops.namespaced],
+    () => {
+        getLogs();
+    }
+);
 
 function handleSearch(searchTerm: string) {
     if (!editor.value) return;
@@ -125,20 +149,6 @@ function handleSearch(searchTerm: string) {
     // Force editor to update
   editor.value.renderer.updateFull();
 }
-
-window.addEventListener('message', (event) => {
-    if (event.data.type == "getDescribe") {
-        if (event.data.data) {
-            if (event.data?.data?.error) {
-                logData.value = event.data?.data?.errormessage +
-                    '\n' + event.data?.data?.output;
-            } else {
-                logData.value = event.data.data;
-            }
-        }
-    }
-    loading.value = false;
-});
 
 onMounted(() => {
     getLogs();

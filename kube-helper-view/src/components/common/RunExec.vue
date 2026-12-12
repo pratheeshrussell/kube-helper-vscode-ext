@@ -32,14 +32,18 @@
 </template>
 
 <script setup lang="ts">
-import { MessageTypes } from '@common/messageTypes';
 import { HelperUtils } from '@src/utils/helpers';
+import { rpcCall } from '@src/services/rpcClient';
 import { ref } from 'vue';
 
 const inputprops = defineProps({
-    execCommand: {
+    podName: {
         type: String,
         required: true
+    },
+    container: {
+        type: String,
+        default: undefined
     }
 });
 
@@ -57,18 +61,21 @@ const acceptDialog = () => {
     sendExecCommand();
 };
 
-const sendExecCommand = () => {
+const sendExecCommand = async () => {
     let execCommandTorun = command.value;
     if (command.value === 'custom') {
         execCommandTorun = commandText.value;
     }
-    if(!execCommandTorun || execCommandTorun.trim() == ''){
+    if (!execCommandTorun || execCommandTorun.trim() === '') {
         return;
     }
-    tsvscode?.postMessage({
-        type: MessageTypes.RUN_CMD_TERMINAL,
-        subType: 'runexec',
-        command: HelperUtils.prepareCommand(inputprops.execCommand.replace('{{command}}', execCommandTorun))
+    const args = ['exec', '-it', inputprops.podName];
+    if (inputprops.container) {
+        args.push('-c', inputprops.container);
+    }
+    const baseCommand = HelperUtils.buildKubectlTerminalCommand(args);
+    await rpcCall('terminal.run', {
+        command: `${baseCommand} -- ${execCommandTorun}`
     });
 };
 </script>

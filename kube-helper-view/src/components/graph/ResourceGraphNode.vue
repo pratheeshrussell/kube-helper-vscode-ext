@@ -211,7 +211,6 @@ import Menu from 'primevue/menu';
 import Dialog from 'primevue/dialog';
 import InputNumber from 'primevue/inputnumber';
 import InputText from 'primevue/inputtext';
-import 'primeicons/primeicons.css';
 import type { PodSummary, ServicePortInfo, NetworkPolicySummary } from '../../types/graph.type';
 
 const props = defineProps({

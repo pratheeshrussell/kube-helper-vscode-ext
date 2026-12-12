@@ -1,20 +1,19 @@
 import { reactive } from 'vue';
 
-export type BreadCrumbItem = {
-    label: string,
-    navigateTo: string,
-    params: {
-        [key: string]: string
-    } | null,
-    index: number
-};
 export type Tstore = {
-    context: string | null,
-    namespace: string | null,
-    breadcrumbItems: BreadCrumbItem[]
-}
+    context: string | null;
+    namespace: string | null;
+    setContext: (context: string | null) => void;
+    setNamespace: (namespace: string | null) => void;
+};
+
 export const globalStore = reactive<Tstore>({
     context: null,
     namespace: null,
-    breadcrumbItems:[]
+    setContext(context: string | null) {
+        this.context = context;
+    },
+    setNamespace(namespace: string | null) {
+        this.namespace = namespace;
+    }
 });

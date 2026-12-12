@@ -43,16 +43,14 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue';
+import { onMounted, ref } from 'vue';
 import { globalStore } from '../../store/store';
-import { MessageTypes } from '@common/messageTypes';
-import { kubeCmds } from '../../constants/commands';
-import { HelperUtils } from '../../utils/helpers';
 import type { ArgoApplicationList } from '@src/types/argoApp.type';
 import Card from 'primevue/card';
 import Button from 'primevue/button';
 import Dialog from 'primevue/dialog';
 import InputText from 'primevue/inputtext';
+import { rpcCall } from '@src/services/rpcClient';
 
 const stats = ref({
     total: 0,
@@ -67,101 +65,75 @@ const adminPassword = ref('');
 const showSecretDialog = ref(false);
 const secretError = ref('');
 
-const fetchStats = () => {
-    // We can reuse the apps list query to generate stats
-    tsvscode?.postMessage({
-        type: MessageTypes.RUN_CMD_RESULT,
-        subType: 'argoAppListForStats',
-        command: HelperUtils.prepareCommand(kubeCmds.getArgoCDApplications)
-    });
+const fetchStats = async () => {
+    try {
+        const data = (await rpcCall('kube.listResources', {
+            resourceType: 'applications.argoproj.io',
+            namespace: globalStore.namespace ?? undefined,
+            context: globalStore.context ?? undefined
+        })) as ArgoApplicationList;
+
+        let synced = 0;
+        let outOfSync = 0;
+        let healthy = 0;
+        let degraded = 0;
+
+        if (data?.items) {
+            for (const app of data.items) {
+                if (app.status?.sync?.status === 'Synced') synced++;
+                if (app.status?.sync?.status === 'OutOfSync') outOfSync++;
+                if (app.status?.health?.status === 'Healthy') healthy++;
+                if (app.status?.health?.status === 'Degraded') degraded++;
+            }
+
+            stats.value = {
+                total: data.items.length,
+                synced,
+                outOfSync,
+                healthy,
+                degraded
+            };
+        }
+    } catch (e) {
+        console.error('Error fetching ArgoCD app stats:', e);
+    }
 };
 
-const getArgoCDNamespace = () => {
-    tsvscode?.postMessage({
-        type: MessageTypes.GET_ARGOCD_NAMESPACE,
-        context: globalStore.context
-    });
+const getArgoCDNamespace = async () => {
+    try {
+        argoNamespace.value = await rpcCall('kube.getArgoCDNamespace', {
+            context: globalStore.context || ''
+        });
+    } catch (e) {
+        console.error('Failed to detect ArgoCD namespace:', e);
+    }
 };
 
-const fetchAdminSecret = () => {
+const fetchAdminSecret = async () => {
     if (!argoNamespace.value) return;
-    
-    let cmd = kubeCmds.getArgoCDAdminSecret.replace('{{argoNamespace}}', argoNamespace.value);
-    cmd = HelperUtils.prepareCommand(cmd);
-    
-    tsvscode?.postMessage({
-        type: MessageTypes.RUN_CMD_RESULT,
-        subType: 'argoAdminSecretResult',
-        command: cmd
-    });
+
+    try {
+        const raw = await rpcCall('kube.getArgoCDAdminSecret', {
+            context: globalStore.context || '',
+            argoNamespace: argoNamespace.value
+        });
+        const base64Password = (raw || '').replace(/['"]/g, '').trim();
+        adminPassword.value = atob(base64Password);
+        secretError.value = '';
+    } catch (_e) {
+        adminPassword.value = '';
+        secretError.value = 'Secret not found, access denied, or failed to decode password.';
+    }
+    showSecretDialog.value = true;
 };
 
 const copyPassword = () => {
     navigator.clipboard.writeText(adminPassword.value);
 };
 
-const handleMessage = (event: MessageEvent) => {
-    const message = event.data;
-    
-    if (message.type === 'argoAppListForStats' || message.type === 'argoAppList') {
-        try {
-            const data = typeof message.data === 'string'
-                ? JSON.parse(message.data) as ArgoApplicationList
-                : message.data as ArgoApplicationList;
-                
-            let synced = 0;
-            let outOfSync = 0;
-            let healthy = 0;
-            let degraded = 0;
-            
-            if (data?.items) {
-                for (const app of data.items) {
-                    if (app.status?.sync?.status === 'Synced') synced++;
-                    if (app.status?.sync?.status === 'OutOfSync') outOfSync++;
-                    if (app.status?.health?.status === 'Healthy') healthy++;
-                    if (app.status?.health?.status === 'Degraded') degraded++;
-                }
-                
-                stats.value = {
-                    total: data.items.length,
-                    synced,
-                    outOfSync,
-                    healthy,
-                    degraded
-                };
-            }
-        } catch (e) {
-            console.error('Error parsing apps for stats:', e);
-        }
-    } else if (message.type === MessageTypes.ARGOCD_NAMESPACE_RESULT) {
-        argoNamespace.value = message.data;
-    } else if (message.type === 'argoAdminSecretResult') {
-        if (message.data && !message.data.includes('error')) {
-            try {
-                // Secret is base64 encoded
-                const base64Password = message.data.replace(/['"]/g, '');
-                adminPassword.value = atob(base64Password);
-                secretError.value = '';
-                showSecretDialog.value = true;
-            } catch (e) {
-                secretError.value = 'Failed to decode password.';
-                showSecretDialog.value = true;
-            }
-        } else {
-            secretError.value = 'Secret not found or access denied.';
-            showSecretDialog.value = true;
-        }
-    }
-};
-
 onMounted(() => {
-    window.addEventListener('message', handleMessage);
     fetchStats();
     getArgoCDNamespace();
-});
-
-onUnmounted(() => {
-    window.removeEventListener('message', handleMessage);
 });
 </script>
 
