@@ -37,16 +37,9 @@ import ArgoAppSetList from './elementList/ArgoAppSetList.vue';
 const value = ref('apps');
 
 onMounted(() => {
-    // argo crd should always be the first element
-    globalStore.breadcrumbItems = [
-        {
-            label: "ArgoCD", navigateTo: 'argocdoverview',
-            params: {}, index: 0
-        }
-    ];
     // Force global namespace to null so we query --all-namespaces
-    globalStore.namespace = null;
-})
+    globalStore.setNamespace(null);
+});
 </script>
 
 <style scoped>

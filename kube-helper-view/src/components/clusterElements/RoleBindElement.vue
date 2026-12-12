@@ -1,9 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
-import { globalStore } from '../../store/store';
 import { useRoute } from 'vue-router';
 import DescribeViewer from '../common/DescribeViewer.vue';
-import { kubeCmds } from '@src/constants/commands';
 
 const route = useRoute();
 
@@ -12,34 +10,14 @@ const rbName = ref('');
 const value = ref('0');
 const isRbName = ref(false);
 
-const rbDescribeCommand = ref('');
-
-
 onMounted(() => {
     const rbname = route.params.rolebindname;
 
-    if((rbname !== null ) && 
-    (typeof rbname === 'string')){
+    if (rbname !== null && typeof rbname === 'string') {
         rbName.value = rbname;
-        
         isRbName.value = true;
-
-        rbDescribeCommand.value = kubeCmds.describeNamespacedResource
-        .replace("{{resType}}", 'rolebindings')
-        .replace("{{resName}}", rbname);
-
-        globalStore.breadcrumbItems = [
-        ...globalStore.breadcrumbItems,
-            {
-                label: rbname, 
-                navigateTo: 'rolebindoverview', 
-                params:{rolebindname: rbname},
-                index: globalStore.breadcrumbItems.length
-            }
-        ];
     }
-})
-
+});
 </script>
 
 <template>
@@ -57,7 +35,7 @@ onMounted(() => {
             </TabList>
             <TabPanels>
                 <TabPanel value="0">
-                    <DescribeViewer :describeCommand="rbDescribeCommand" />
+                    <DescribeViewer resourceType="rolebindings" :resourceName="rbName" />
                 </TabPanel>
                 
             </TabPanels>

@@ -1,36 +1,27 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
-import Namespaces from './elementList/Namespaces.vue';
-import ClusterNodes from './elementList/ClusterNodes.vue';
 import { globalStore } from '../../store/store';
-import PodList from './elementList/PodList.vue';
-import PVList from './elementList/PVList.vue';
 import EventList from '../common/EventList.vue';
-import StorageClassList from './elementList/StorageClassList.vue';
-import ClusterRoleList from './elementList/ClusterRoleList.vue';
-import ClusterRoleBindingList from './elementList/ClusterRoleBindingList.vue';
-import IngressClassList from './elementList/IngressClassList.vue';
 import DashboardTab from '../dashboard/DashboardTab.vue';
-import { kubeCmds } from '@src/constants/commands';
+import ResourceTable from '../common/ResourceTable.vue';
+import CrdExplorer from './CrdExplorer.vue';
+import HelmReleases from '../helm/HelmReleases.vue';
+import { RESOURCE_REGISTRY } from '@src/config/resourceRegistry';
 
 const value = ref('dashboard');
 const isContext = ref(false);
-
-const getEventsCmd = kubeCmds.getNamespacedResourceByType.replace("{{resType}}", 'events');
-
 
 onMounted(() => {
     const body = document.getElementsByTagName('body')[0];
     if (body) {
         const curcontext = body.getAttribute('data-context-name');
         if (curcontext) {
-            globalStore.context = curcontext;
-            globalStore.namespace = null;
+            globalStore.setContext(curcontext);
+            globalStore.setNamespace(null);
             isContext.value = true;
         }
     }
-})
-
+});
 </script>
 
 <template>
@@ -50,37 +41,45 @@ onMounted(() => {
                 <Tab value="crb">Cluster Role Bindings</Tab>
                 <Tab value="sc">Storage Classes</Tab>
                 <Tab value="ic">Ingress Classes</Tab>
+                <Tab value="helm">Helm</Tab>
+                <Tab value="crds">CRDs</Tab>
             </TabList>
             <TabPanels>
                 <TabPanel value="dashboard">
                     <DashboardTab />
                 </TabPanel>
                 <TabPanel value="ns">
-                    <Namespaces />
+                    <ResourceTable :config="RESOURCE_REGISTRY.namespaces" />
                 </TabPanel>
                 <TabPanel value="nodes">
-                    <ClusterNodes />
+                    <ResourceTable :config="RESOURCE_REGISTRY.nodes" />
                 </TabPanel>
                 <TabPanel value="pods">
-                    <PodList />
+                    <ResourceTable :config="RESOURCE_REGISTRY.pods" />
                 </TabPanel>
                 <TabPanel value="pv">
-                    <PVList />
+                    <ResourceTable :config="RESOURCE_REGISTRY.pv" />
                 </TabPanel>
                 <TabPanel value="cr">
-                    <ClusterRoleList />
+                    <ResourceTable :config="RESOURCE_REGISTRY.clusterroles" />
                 </TabPanel>
                 <TabPanel value="crb">
-                    <ClusterRoleBindingList />
+                    <ResourceTable :config="RESOURCE_REGISTRY.clusterrolebindings" />
                 </TabPanel>
                 <TabPanel value="event">
-                    <EventList :event-command="getEventsCmd" />
+                    <EventList />
                 </TabPanel>
                 <TabPanel value="sc">
-                    <StorageClassList />
+                    <ResourceTable :config="RESOURCE_REGISTRY.sc" />
                 </TabPanel>
                 <TabPanel value="ic">
-                    <IngressClassList />
+                    <ResourceTable :config="RESOURCE_REGISTRY.ingressclass" />
+                </TabPanel>
+                <TabPanel value="helm">
+                    <HelmReleases />
+                </TabPanel>
+                <TabPanel value="crds">
+                    <CrdExplorer />
                 </TabPanel>
             </TabPanels>
         </Tabs>

@@ -51,29 +51,21 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue';
+import { onMounted, ref } from 'vue';
 import { FilterMatchMode } from '@primevue/core/api';
-import { kubeCmds } from '../../../constants/commands';
-import { MessageTypes } from '@common/messageTypes';
 import TimeAgo from 'javascript-time-ago';
-import { HelperUtils } from '../../../utils/helpers';
+import { useToast } from 'primevue/usetoast';
 import type { ArgoApplicationSetList, ArgoApplicationSet, ArgoAppSetTableItem, ArgoAppSetGenerator } from '@src/types/argoAppSet.type';
+import { rpcCall } from '@src/services/rpcClient';
+import { globalStore } from '../../../store/store';
 
+const toast = useToast();
 const appSetTableData = ref<ArgoAppSetTableItem[]>([]);
 const loading = ref(true);
 const filters = ref({
     global: { value: null, matchMode: FilterMatchMode.CONTAINS },
     name: { value: null, matchMode: FilterMatchMode.STARTS_WITH },
 });
-
-const getAppSetList = () => {
-    loading.value = true;
-    tsvscode?.postMessage({
-        type: MessageTypes.RUN_CMD_RESULT,
-        subType: 'argoAppSetList',
-        command: HelperUtils.prepareCommand(kubeCmds.getArgoCDAppSets)
-    });
-};
 
 const getGeneratorTypes = (generators?: ArgoAppSetGenerator[]): string => {
     if (!generators || generators.length === 0) return '-';
@@ -91,47 +83,49 @@ const getGeneratorTypes = (generators?: ArgoAppSetGenerator[]): string => {
     return types.length > 0 ? types.join(', ') : '-';
 };
 
-const handleMessage = (event: MessageEvent) => {
-    if (event.data.type === 'argoAppSetList') {
-        loading.value = false;
-        try {
-            const data = typeof event.data.data === 'string'
-                ? JSON.parse(event.data.data) as ArgoApplicationSetList
-                : event.data.data as ArgoApplicationSetList;
+const getAppSetList = async () => {
+    loading.value = true;
+    try {
+        const data = (await rpcCall('kube.listResources', {
+            resourceType: 'applicationsets.argoproj.io',
+            namespace: globalStore.namespace ?? undefined,
+            context: globalStore.context ?? undefined
+        })) as ArgoApplicationSetList;
 
-            if (data?.items?.length > 0) {
-                const timeAgo = new TimeAgo('en-US');
-                const tData = data.items.map((item: ArgoApplicationSet) => {
-                    const timestamp = item.metadata?.creationTimestamp || new Date().toISOString();
-                    const age = timeAgo.format(new Date(timestamp));
+        if (data?.items?.length > 0) {
+            const timeAgo = new TimeAgo('en-US');
+            const tData = data.items.map((item: ArgoApplicationSet) => {
+                const timestamp = item.metadata?.creationTimestamp || new Date().toISOString();
+                const age = timeAgo.format(new Date(timestamp));
 
-                    return {
-                        namespace: item.metadata?.namespace || 'default',
-                        name: item.metadata?.name || '-',
-                        generators: getGeneratorTypes(item.spec?.generators),
-                        templateApp: item.spec?.template?.metadata?.name || '-',
-                        project: item.spec?.template?.spec?.project || '-',
-                        age: age,
-                    } as ArgoAppSetTableItem;
-                });
-                appSetTableData.value = [...tData];
-            } else {
-                appSetTableData.value = [];
-            }
-        } catch (e) {
-            console.error('Error parsing Argo application sets:', e);
+                return {
+                    namespace: item.metadata?.namespace || 'default',
+                    name: item.metadata?.name || '-',
+                    generators: getGeneratorTypes(item.spec?.generators),
+                    templateApp: item.spec?.template?.metadata?.name || '-',
+                    project: item.spec?.template?.spec?.project || '-',
+                    age: age,
+                } as ArgoAppSetTableItem;
+            });
+            appSetTableData.value = [...tData];
+        } else {
             appSetTableData.value = [];
         }
+    } catch (err) {
+        appSetTableData.value = [];
+        toast.add({
+            severity: 'error',
+            summary: 'Failed to load ArgoCD application sets',
+            detail: err instanceof Error ? err.message : String(err),
+            life: 4000
+        });
+    } finally {
+        loading.value = false;
     }
 };
 
 onMounted(() => {
-    window.addEventListener('message', handleMessage);
     getAppSetList();
-});
-
-onUnmounted(() => {
-    window.removeEventListener('message', handleMessage);
 });
 </script>
 

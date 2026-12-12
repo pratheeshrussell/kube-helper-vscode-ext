@@ -57,17 +57,9 @@
 </template>
 
 <script setup lang="ts">
-import { MessageTypes } from '@common/messageTypes';
-import { kubeCmds } from '@src/constants/commands';
 import { HelperUtils } from '@src/utils/helpers';
+import { rpcCall } from '@src/services/rpcClient';
 import { onMounted, ref, watch } from 'vue';
-
-// const inputprops = defineProps({
-//     namespace: {
-//         type: String,
-//         required: true
-//     }
-// });
 
 const isDialogVisible = ref(false);
 const isEditManually = ref(false);
@@ -119,25 +111,27 @@ const generateExecCommand = () => {
     if (command.value === 'custom') {
         execCommandTorun = commandText.value;
     }
-    if (!execCommandTorun || execCommandTorun.trim() == '') {
+    if (!execCommandTorun || execCommandTorun.trim() === '') {
         return;
     }
-    tmpPodCommand.value = HelperUtils.prepareCommand(
-        kubeCmds.runDebugPod
-            .replace('{{podName}}', podName.value)
-            .replace('{{image}}', selectedImage.value)
-            .replace('{{command}}', execCommandTorun))
-}
+    const baseCommand = HelperUtils.buildKubectlTerminalCommand([
+        'run',
+        '-i',
+        '--tty',
+        '--rm',
+        podName.value,
+        `--image=${selectedImage.value}`,
+        '--restart=Never'
+    ]);
+    tmpPodCommand.value = `${baseCommand} --command -- ${execCommandTorun}`;
+};
 
-const sendExecCommand = () => {
-
-    if (!tmpPodCommand.value || tmpPodCommand.value.trim() == '') {
+const sendExecCommand = async () => {
+    if (!tmpPodCommand.value || tmpPodCommand.value.trim() === '') {
         return;
     }
 
-    tsvscode?.postMessage({
-        type: MessageTypes.RUN_CMD_TERMINAL,
-        subType: 'runexec',
+    await rpcCall('terminal.run', {
         command: tmpPodCommand.value
     });
 };

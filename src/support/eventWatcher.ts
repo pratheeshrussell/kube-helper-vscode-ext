@@ -2,13 +2,16 @@ import { spawn, ChildProcess } from 'child_process';
 import * as vscode from 'vscode';
 import { randomUUID } from 'crypto';
 import { TimelineEvent, K8sEvent, WatchEvent } from '../types/timeline.types';
-import { MessageTypes } from '../../common/messageTypes';
-
+import { postPushEvent } from '../rpc/rpcHandler';
 import { JsonStreamParser } from './jsonStreamParser';
 
+const BASE_RECONNECT_DELAY_MS = 1000;
+const MAX_RECONNECT_DELAY_MS = 30000;
+const FORCE_KILL_DELAY_MS = 5000;
+
 /**
- * EventWatcher - Singleton service to watch Kubernetes events
- * Manages kubectl watch processes and broadcasts events to subscribed panels
+ * EventWatcher - Singleton service per context to watch Kubernetes events.
+ * Manages kubectl watch processes with reconnect/backoff and broadcasts events to subscribed panels.
  */
 export class EventWatcher {
     private static instances = new Map<string, EventWatcher>();
@@ -19,6 +22,12 @@ export class EventWatcher {
     private maxEvents: number;
     private context: string;
     private jsonParser: JsonStreamParser;
+
+    private stopped = false;
+    private reconnectTimer?: ReturnType<typeof setTimeout>;
+    private reconnectAttempt = 0;
+    private lastResourceVersion?: string;
+    private sawTooOldResourceVersion = false;
 
     private constructor(context: string) {
         this.context = context;
@@ -38,6 +47,16 @@ export class EventWatcher {
     }
 
     /**
+     * Stop and dispose all active EventWatcher instances (e.g. on extension deactivate)
+     */
+    static disposeAll(): void {
+        for (const watcher of this.instances.values()) {
+            watcher.stop();
+        }
+        this.instances.clear();
+    }
+
+    /**
      * Subscribe a panel to receive events
      */
     subscribe(panel: vscode.WebviewPanel): void {
@@ -49,10 +68,7 @@ export class EventWatcher {
         }
 
         // Send buffered events to new subscriber
-        panel.webview.postMessage({
-            type: MessageTypes.TIMELINE_EVENTS_RESULT,
-            data: this.eventBuffer
-        });
+        postPushEvent(panel.webview, 'timelineEventsSnapshot', this.eventBuffer);
 
         // Cleanup on panel disposal
         panel.onDidDispose(() => {
@@ -78,32 +94,73 @@ export class EventWatcher {
      */
     private start(): void {
         if (this.watchProcess) {
-            return; // Already running
+            return;
         }
+
+        this.stopped = false;
+        this.sawTooOldResourceVersion = false;
 
         console.log(`[EventWatcher] Starting event watch for context: ${this.context}`);
 
-        this.watchProcess = spawn('kubectl', [
+        const args = [
             'get', 'events',
             '--all-namespaces',
             '--watch',
             '--output-watch-events',
             '-o', 'json',
-            '--context', this.context
-        ]);
+            '--context', this.context,
+        ];
+        if (this.lastResourceVersion) {
+            args.push('--resource-version', this.lastResourceVersion);
+        }
 
-        this.watchProcess.stdout?.on('data', (data: Buffer) => {
+        const proc = spawn('kubectl', args);
+        this.watchProcess = proc;
+
+        proc.stdout?.on('data', (data: Buffer) => {
+            this.reconnectAttempt = 0;
             this.handleWatchData(data);
         });
 
-        this.watchProcess.stderr?.on('data', (data: Buffer) => {
-            console.error(`[EventWatcher] Error: ${data.toString()}`);
+        proc.stderr?.on('data', (data: Buffer) => {
+            const msg = data.toString();
+            if (msg.includes('too old resource version') || msg.includes('410')) {
+                this.sawTooOldResourceVersion = true;
+            }
+            console.error(`[EventWatcher] Error: ${msg}`);
         });
 
-        this.watchProcess.on('exit', (code) => {
+        proc.on('exit', (code) => {
             console.log(`[EventWatcher] Process exited with code ${code}`);
-            this.watchProcess = undefined;
+            if (this.watchProcess === proc) {
+                this.watchProcess = undefined;
+            }
+
+            if (!this.stopped && this.panels.size > 0) {
+                this.scheduleReconnect();
+            }
         });
+    }
+
+    private scheduleReconnect(): void {
+        if (this.reconnectTimer) {
+            return;
+        }
+        if (this.sawTooOldResourceVersion) {
+            this.lastResourceVersion = undefined;
+        }
+        const delay = Math.min(
+            MAX_RECONNECT_DELAY_MS,
+            BASE_RECONNECT_DELAY_MS * Math.pow(2, this.reconnectAttempt)
+        );
+        this.reconnectAttempt++;
+        console.log(`[EventWatcher] Reconnecting in ${delay}ms (attempt ${this.reconnectAttempt})`);
+        this.reconnectTimer = setTimeout(() => {
+            this.reconnectTimer = undefined;
+            if (!this.stopped && this.panels.size > 0) {
+                this.start();
+            }
+        }, delay);
     }
 
     /**
@@ -111,24 +168,35 @@ export class EventWatcher {
      */
     private stop(): void {
         console.log(`[EventWatcher] Stopping event watch for context: ${this.context}`);
+        this.stopped = true;
 
-        if (this.watchProcess) {
-            this.watchProcess.kill('SIGTERM');
+        if (this.reconnectTimer) {
+            clearTimeout(this.reconnectTimer);
+            this.reconnectTimer = undefined;
+        }
 
-            // Fallback: force kill after 5 seconds
-            setTimeout(() => {
-                if (this.watchProcess && !this.watchProcess.killed) {
+        const proc = this.watchProcess;
+        this.watchProcess = undefined;
+
+        if (proc) {
+            proc.kill('SIGTERM');
+
+            const killTimer = setTimeout(() => {
+                if (!proc.killed && proc.exitCode === null) {
                     console.warn('[EventWatcher] Force killing watch process');
-                    this.watchProcess.kill('SIGKILL');
+                    proc.kill('SIGKILL');
                 }
-            }, 5000);
+            }, FORCE_KILL_DELAY_MS);
 
-            this.watchProcess = undefined;
+            proc.once('exit', () => {
+                clearTimeout(killTimer);
+            });
         }
 
         // Clear buffers
         this.jsonParser = new JsonStreamParser();
         this.eventBuffer = [];
+        this.lastResourceVersion = undefined;
     }
 
     /**
@@ -142,34 +210,39 @@ export class EventWatcher {
             try {
                 // Handle initial EventList (kubectl outputs this first)
                 if (parsed.kind === 'EventList' && parsed.items) {
+                    if (parsed.metadata?.resourceVersion) {
+                        this.lastResourceVersion = String(parsed.metadata.resourceVersion);
+                    }
                     console.log(`[EventWatcher] Received initial EventList with ${parsed.items.length} events`);
-                    // Process existing events as ADDED
                     for (const event of parsed.items) {
+                        if (event?.metadata?.resourceVersion) {
+                            this.lastResourceVersion = String(event.metadata.resourceVersion);
+                        }
                         const watchEvent: WatchEvent<K8sEvent> = {
                             type: 'ADDED',
-                            object: event
+                            object: event,
                         };
                         const timelineEvent = this.convertToTimelineEvent(watchEvent);
                         this.addEvent(timelineEvent);
                     }
-                }
-                // Handle watch events (streaming updates)
-                else if (parsed.type && parsed.object) {
+                } else if (parsed.type && parsed.object) {
+                    if (parsed.object?.metadata?.resourceVersion) {
+                        this.lastResourceVersion = String(parsed.object.metadata.resourceVersion);
+                    }
                     const watchEvent: WatchEvent<K8sEvent> = parsed;
                     const timelineEvent = this.convertToTimelineEvent(watchEvent);
                     this.addEvent(timelineEvent);
-                }
-                // Handle raw Event objects (some k8s versions/configs stream these directly)
-                else if (parsed.kind === 'Event') {
+                } else if (parsed.kind === 'Event') {
+                    if (parsed.metadata?.resourceVersion) {
+                        this.lastResourceVersion = String(parsed.metadata.resourceVersion);
+                    }
                     const watchEvent: WatchEvent<K8sEvent> = {
-                        type: 'ADDED', // Treat raw event occurrence as ADDED
-                        object: parsed
+                        type: 'ADDED',
+                        object: parsed,
                     };
                     const timelineEvent = this.convertToTimelineEvent(watchEvent);
                     this.addEvent(timelineEvent);
-                }
-                // Unknown format - log and skip
-                else {
+                } else {
                     console.warn('[EventWatcher] Unknown event format. Kind:', parsed.kind, 'Keys:', Object.keys(parsed));
                 }
             } catch (e) {
@@ -183,8 +256,12 @@ export class EventWatcher {
      */
     private convertToTimelineEvent(watchEvent: WatchEvent<K8sEvent>): TimelineEvent {
         const k8sEvent = watchEvent.object;
-        const eventType = watchEvent.type === 'DELETED' ? 'DELETED' :
-            k8sEvent.type === 'Warning' ? 'WARNING' : 'NORMAL';
+        const eventType =
+            watchEvent.type === 'DELETED'
+                ? 'DELETED'
+                : k8sEvent.type === 'Warning'
+                  ? 'WARNING'
+                  : 'NORMAL';
 
         return {
             id: randomUUID(),
@@ -196,7 +273,7 @@ export class EventWatcher {
             namespace: k8sEvent.involvedObject.namespace || k8sEvent.metadata.namespace,
             message: k8sEvent.message,
             reason: k8sEvent.reason,
-            source: k8sEvent.source?.component
+            source: k8sEvent.source?.component,
         };
     }
 
@@ -204,13 +281,11 @@ export class EventWatcher {
      * Add event to buffer and broadcast
      */
     private addEvent(event: TimelineEvent): void {
-        // Add to circular buffer
         this.eventBuffer.push(event);
         if (this.eventBuffer.length > this.maxEvents) {
-            this.eventBuffer.shift(); // Remove oldest
+            this.eventBuffer.shift();
         }
 
-        // Broadcast to all subscribed panels
         this.broadcastEvent(event);
     }
 
@@ -218,12 +293,9 @@ export class EventWatcher {
      * Broadcast event to all subscribed panels
      */
     private broadcastEvent(event: TimelineEvent): void {
-        this.panels.forEach(panel => {
+        this.panels.forEach((panel) => {
             try {
-                panel.webview.postMessage({
-                    type: MessageTypes.TIMELINE_EVENT_NEW,
-                    data: event
-                });
+                postPushEvent(panel.webview, 'timelineEventNew', event);
             } catch (e) {
                 console.error('[EventWatcher] Failed to send event to panel:', e);
             }

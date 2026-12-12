@@ -51,16 +51,16 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue';
+import { onMounted, ref } from 'vue';
 import { FilterMatchMode } from '@primevue/core/api';
-import { kubeCmds } from '../../../constants/commands';
-import { MessageTypes } from '@common/messageTypes';
 import TimeAgo from 'javascript-time-ago';
-import { HelperUtils } from '../../../utils/helpers';
 import { globalStore } from '../../../store/store';
 import { useRouter } from 'vue-router';
+import { useToast } from 'primevue/usetoast';
 import type { ArgoProjectList, ArgoProject, ArgoProjectTableItem } from '@src/types/argoProject.type';
+import { rpcCall } from '@src/services/rpcClient';
 
+const toast = useToast();
 const projectTableData = ref<ArgoProjectTableItem[]>([]);
 const loading = ref(true);
 const filters = ref({
@@ -69,13 +69,49 @@ const filters = ref({
 });
 const router = useRouter();
 
-const getProjectList = () => {
+const getProjectList = async () => {
     loading.value = true;
-    tsvscode?.postMessage({
-        type: MessageTypes.RUN_CMD_RESULT,
-        subType: 'argoProjectList',
-        command: HelperUtils.prepareCommand(kubeCmds.getArgoCDProjects)
-    });
+    try {
+        const data = (await rpcCall('kube.listResources', {
+            resourceType: 'appprojects.argoproj.io',
+            namespace: globalStore.namespace ?? undefined,
+            context: globalStore.context ?? undefined
+        })) as ArgoProjectList;
+
+        if (data?.items?.length > 0) {
+            const timeAgo = new TimeAgo('en-US');
+            const tData = data.items.map((item: ArgoProject) => {
+                const timestamp = item.metadata?.creationTimestamp || new Date().toISOString();
+                const age = timeAgo.format(new Date(timestamp));
+
+                const sourceRepos = item.spec?.sourceRepos?.join(', ') || '-';
+                const destCount = item.spec?.destinations?.length || 0;
+                const destinations = destCount > 0 ? `${destCount} destination(s)` : '-';
+
+                return {
+                    namespace: item.metadata?.namespace || 'default',
+                    name: item.metadata?.name || '-',
+                    description: item.spec?.description || '',
+                    sourceRepos: sourceRepos,
+                    destinations: destinations,
+                    age: age,
+                } as ArgoProjectTableItem;
+            });
+            projectTableData.value = [...tData];
+        } else {
+            projectTableData.value = [];
+        }
+    } catch (err) {
+        projectTableData.value = [];
+        toast.add({
+            severity: 'error',
+            summary: 'Failed to load ArgoCD projects',
+            detail: err instanceof Error ? err.message : String(err),
+            life: 4000
+        });
+    } finally {
+        loading.value = false;
+    }
 };
 
 const gotoProjectDetails = (data: ArgoProjectTableItem) => {
@@ -90,51 +126,8 @@ const truncate = (str: string, len: number) => {
     return str.length > len ? str.substring(0, len) + '...' : str;
 };
 
-const handleMessage = (event: MessageEvent) => {
-    if (event.data.type === 'argoProjectList') {
-        loading.value = false;
-        try {
-            const data = typeof event.data.data === 'string'
-                ? JSON.parse(event.data.data) as ArgoProjectList
-                : event.data.data as ArgoProjectList;
-
-            if (data?.items?.length > 0) {
-                const timeAgo = new TimeAgo('en-US');
-                const tData = data.items.map((item: ArgoProject) => {
-                    const timestamp = item.metadata?.creationTimestamp || new Date().toISOString();
-                    const age = timeAgo.format(new Date(timestamp));
-
-                    const sourceRepos = item.spec?.sourceRepos?.join(', ') || '-';
-                    const destCount = item.spec?.destinations?.length || 0;
-                    const destinations = destCount > 0 ? `${destCount} destination(s)` : '-';
-
-                    return {
-                        namespace: item.metadata?.namespace || 'default',
-                        name: item.metadata?.name || '-',
-                        description: item.spec?.description || '',
-                        sourceRepos: sourceRepos,
-                        destinations: destinations,
-                        age: age,
-                    } as ArgoProjectTableItem;
-                });
-                projectTableData.value = [...tData];
-            } else {
-                projectTableData.value = [];
-            }
-        } catch (e) {
-            console.error('Error parsing Argo projects:', e);
-            projectTableData.value = [];
-        }
-    }
-};
-
 onMounted(() => {
-    window.addEventListener('message', handleMessage);
     getProjectList();
-});
-
-onUnmounted(() => {
-    window.removeEventListener('message', handleMessage);
 });
 </script>
 

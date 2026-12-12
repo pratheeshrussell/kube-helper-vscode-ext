@@ -50,23 +50,28 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { onMounted, ref, watch } from 'vue';
 import { FilterMatchMode } from '@primevue/core/api';
-import { MessageTypes } from '@common/messageTypes';
 import TimeAgo from 'javascript-time-ago';
-import { HelperUtils } from '../../utils/helpers';
 import { globalStore } from '../../store/store';
 import { useRouter } from 'vue-router';
+import { useToast } from 'primevue/usetoast';
 import type { EventListType, EventTableItem, EventType } from '@src/types/event.type';
+import { rpcCall } from '@src/services/rpcClient';
 
 const inputprops = defineProps({
-    eventCommand: {
+    resourceKind: {
         type: String,
-        required: true
+        default: undefined
+    },
+    resourceName: {
+        type: String,
+        default: undefined
     }
 });
 
-const eventListData = ref<EventListType| null>(null);
+const toast = useToast();
+const eventListData = ref<EventListType | null>(null);
 const eventTableData = ref<EventTableItem[]>([]);
 const loading = ref(true);
 const filters = ref({
@@ -76,60 +81,74 @@ const filters = ref({
 const isNamespace = ref(false);
 const router = useRouter();
 
-const getEventList = () => {
+const getEventList = async () => {
     loading.value = true;
-    tsvscode?.postMessage({
-        type: MessageTypes.RUN_CMD_RESULT,
-        subType: 'eventList',
-        command: HelperUtils.prepareCommand(inputprops.eventCommand)
-    });
-}
+    try {
+        const fieldSelector =
+            inputprops.resourceKind && inputprops.resourceName
+                ? `involvedObject.kind=${inputprops.resourceKind},involvedObject.name=${inputprops.resourceName}`
+                : undefined;
+        const configDetails = (await rpcCall('kube.listResources', {
+            resourceType: 'events',
+            namespace: globalStore.namespace ?? undefined,
+            context: globalStore.context ?? undefined,
+            fieldSelector
+        })) as EventListType;
 
-const gotoNamespaceDetails = (name: string) => {
-    router.push({name: 'namespaceoverview', params: {namespace: name}});
-}
-
-
-window.addEventListener('message', (event) => {
-    loading.value = false;
-    if(event.data.type == "eventList"){
-        // TODO: Handle error
-        const configDetails = JSON.parse(event.data.data) as EventListType;
-        
-        if(configDetails?.items?.length > 0){
+        if (configDetails?.items?.length > 0) {
             const timeAgo = new TimeAgo('en-US');
-            const tData = configDetails.items.map((item:EventType) => {
-                const timeStamp = item?.lastTimestamp || item?.eventTime || item?.firstTimestamp || (new Date()).toISOString();
+            const tData = configDetails.items.map((item: EventType) => {
+                const timeStamp = item?.lastTimestamp || item?.eventTime || item?.firstTimestamp || new Date().toISOString();
                 const lastSeenAge = timeAgo.format(new Date(timeStamp));
-                
+
                 return {
                     namespace: item.metadata?.namespace ?? 'default',
-                    reason: item.reason || "-",
-                    object:  item.involvedObject? `${item.involvedObject?.kind}/${item.involvedObject?.name}` : "-",
-                    type: item.type || "-",
+                    reason: item.reason || '-',
+                    object: item.involvedObject ? `${item.involvedObject?.kind}/${item.involvedObject?.name}` : '-',
+                    type: item.type || '-',
                     lastSeen: lastSeenAge,
                     lastTimestamp: timeStamp,
-                    message: item.message || "-",
+                    message: item.message || '-',
                     lastSeenTime: new Date(timeStamp)
-                } as EventTableItem
+                } as EventTableItem;
             });
             eventTableData.value = [...tData];
             eventListData.value = configDetails;
-        }else{
+        } else {
             eventTableData.value = [];
             eventListData.value = null;
         }
+    } catch (err) {
+        eventTableData.value = [];
+        eventListData.value = null;
+        toast.add({
+            severity: 'error',
+            summary: 'Failed to load events',
+            detail: err instanceof Error ? err.message : String(err),
+            life: 4000
+        });
+    } finally {
+        loading.value = false;
     }
-});
+};
+
+const gotoNamespaceDetails = (name: string) => {
+    router.push({ name: 'namespaceoverview', params: { namespace: name } });
+};
+
+watch(
+    () => [inputprops.resourceKind, inputprops.resourceName],
+    () => {
+        getEventList();
+    }
+);
 
 onMounted(() => {
     getEventList();
-    if(globalStore.namespace !== null){
+    if (globalStore.namespace !== null) {
         isNamespace.value = true;
     }
 });
-
-
 </script>
 <style scoped>
 

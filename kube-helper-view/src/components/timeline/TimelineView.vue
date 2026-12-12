@@ -3,13 +3,20 @@
         <div class="timeline-header">
             <h3>Timeline</h3>
             <div class="timeline-controls">
-                <Button icon="pi pi-filter" label="Filters" text size="small" @click="showFilterDialog = true" />
+                <Button
+                    icon="pi pi-filter"
+                    :label="activeFilterCount > 0 ? `Filters (${activeFilterCount})` : 'Filters'"
+                    :severity="activeFilterCount > 0 ? 'primary' : 'secondary'"
+                    text
+                    size="small"
+                    @click="showFilterDialog = true"
+                />
                 <Button icon="pi pi-times" label="Clear" text size="small" severity="danger" @click="clearTimeline" />
             </div>
         </div>
 
         <!-- Filter Dialog -->
-        <Dialog v-model:visible="showFilterDialog" header="Filter Timeline" :modal="true" style="width: 30rem">
+        <Dialog v-model:visible="showFilterDialog" header="Filter Timeline" :modal="true" style="width: 32rem">
             <div class="filter-options">
                 <div class="field-checkbox">
                     <Checkbox v-model="filters.warningOnly" inputId="warningOnly" :binary="true" />
@@ -19,8 +26,37 @@
                 <Divider />
 
                 <div class="field">
-                    <label>Search</label>
-                    <InputText v-model="filters.searchText" placeholder="Search events..." />
+                    <label class="d-block mb-1 fw-semibold">Resource Kinds</label>
+                    <MultiSelect
+                        v-model="filters.resourceKinds"
+                        :options="availableResourceKinds"
+                        placeholder="All resource kinds"
+                        filter
+                        display="chip"
+                        class="w-100"
+                    />
+                </div>
+
+                <div class="field">
+                    <label class="d-block mb-1 fw-semibold">Namespaces</label>
+                    <MultiSelect
+                        v-model="filters.namespaces"
+                        :options="availableNamespaces"
+                        placeholder="All namespaces"
+                        filter
+                        display="chip"
+                        class="w-100"
+                    />
+                </div>
+
+                <div class="field">
+                    <label class="d-block mb-1 fw-semibold">Search</label>
+                    <InputText v-model="filters.searchText" placeholder="Search events..." class="w-100" />
+                </div>
+
+                <div class="d-flex justify-content-end gap-2 mt-2">
+                    <Button label="Reset" text severity="secondary" @click="resetFilters" />
+                    <Button label="Done" @click="showFilterDialog = false" />
                 </div>
             </div>
         </Dialog>
@@ -42,10 +78,12 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue';
-import { MessageTypes } from '../../../../common/messageTypes';
+import { ref, computed, onMounted } from 'vue';
+import { useRouter } from 'vue-router';
 import type { TimelineEvent, TimelineFilter } from '../../types/timeline.types';
 import TimelineEventItem from './TimelineEventItem.vue';
+import { rpcCall, usePushEvent } from '@src/services/rpcClient';
+import { globalStore } from '@src/store/store';
 
 // PrimeVue components
 import Timeline from 'primevue/timeline';
@@ -55,7 +93,9 @@ import Dialog from 'primevue/dialog';
 import Checkbox from 'primevue/checkbox';
 import Divider from 'primevue/divider';
 import InputText from 'primevue/inputtext';
+import MultiSelect from 'primevue/multiselect';
 
+const router = useRouter();
 const allEvents = ref<TimelineEvent[]>([]);
 const showFilterDialog = ref(false);
 
@@ -63,86 +103,157 @@ const filters = ref<TimelineFilter>({
     warningOnly: false,
     resourceKinds: [],
     namespaces: [],
-    searchText: ''
+    searchText: '',
 });
+
+const availableResourceKinds = computed(() => {
+    const kinds = new Set<string>();
+    for (const ev of allEvents.value) {
+        if (ev.resourceKind) kinds.add(ev.resourceKind);
+    }
+    return Array.from(kinds).sort();
+});
+
+const availableNamespaces = computed(() => {
+    const namespaces = new Set<string>();
+    for (const ev of allEvents.value) {
+        if (ev.namespace) namespaces.add(ev.namespace);
+    }
+    return Array.from(namespaces).sort();
+});
+
+const activeFilterCount = computed(() => {
+    let count = 0;
+    if (filters.value.warningOnly) count++;
+    if (filters.value.resourceKinds.length > 0) count++;
+    if (filters.value.namespaces.length > 0) count++;
+    if (filters.value.searchText.trim().length > 0) count++;
+    return count;
+});
+
+const resetFilters = () => {
+    filters.value = {
+        warningOnly: false,
+        resourceKinds: [],
+        namespaces: [],
+        searchText: '',
+    };
+};
 
 // Computed filtered events
 const filteredEvents = computed(() => {
-    return allEvents.value.filter(event => {
-        // Warning filter
-        if (filters.value.warningOnly && event.eventType !== 'WARNING') {
-            return false;
-        }
-
-        // Resource kind filter
-        if (filters.value.resourceKinds.length > 0 &&
-            !filters.value.resourceKinds.includes(event.resourceKind)) {
-            return false;
-        }
-
-        // Namespace filter
-        if (filters.value.namespaces.length > 0 &&
-            !filters.value.namespaces.includes(event.namespace)) {
-            return false;
-        }
-
-        // Search text filter
-        if (filters.value.searchText &&
-            !event.message.toLowerCase().includes(filters.value.searchText.toLowerCase()) &&
-            !event.resourceName.toLowerCase().includes(filters.value.searchText.toLowerCase())) {
-            return false;
-        }
-
-        return true;
-    }).sort((a, b) => {
-        // Sort by timestamp descending (newest first)
-        const dateA = new Date(a.timestamp).getTime();
-        const dateB = new Date(b.timestamp).getTime();
-        return dateB - dateA;
-    });
+    return allEvents.value
+        .filter((event) => {
+            if (filters.value.warningOnly && event.eventType !== 'WARNING') {
+                return false;
+            }
+            if (
+                filters.value.resourceKinds.length > 0 &&
+                !filters.value.resourceKinds.includes(event.resourceKind)
+            ) {
+                return false;
+            }
+            if (
+                filters.value.namespaces.length > 0 &&
+                !filters.value.namespaces.includes(event.namespace)
+            ) {
+                return false;
+            }
+            if (
+                filters.value.searchText &&
+                !event.message.toLowerCase().includes(filters.value.searchText.toLowerCase()) &&
+                !event.resourceName.toLowerCase().includes(filters.value.searchText.toLowerCase())
+            ) {
+                return false;
+            }
+            return true;
+        })
+        .sort((a, b) => {
+            const dateA = new Date(a.timestamp).getTime();
+            const dateB = new Date(b.timestamp).getTime();
+            return dateB - dateA;
+        });
 });
 
-// Message handler
-const handleMessage = (event: MessageEvent) => {
-    const message = event.data;
+usePushEvent('timelineEventsSnapshot', (events) => {
+    allEvents.value = (events || []) as TimelineEvent[];
+});
 
-    if (message.type === MessageTypes.TIMELINE_EVENTS_RESULT) {
-        // Initial load or refresh
-        allEvents.value = message.data || [];
-    } else if (message.type === MessageTypes.TIMELINE_EVENT_NEW) {
-        // New event streaming in
-        allEvents.value.push(message.data);
+usePushEvent('timelineEventNew', (event) => {
+    if (event) {
+        allEvents.value.push(event as TimelineEvent);
+    }
+});
+
+const loadEvents = async () => {
+    try {
+        const events = await rpcCall('timeline.getEvents');
+        allEvents.value = (events || []) as TimelineEvent[];
+    } catch (err) {
+        console.error('Failed to load timeline events:', err);
     }
 };
 
-// Request initial events
-const loadEvents = () => {
-    tsvscode.postMessage({
-        type: MessageTypes.GET_TIMELINE_EVENTS
-    });
+const clearTimeline = async () => {
+    try {
+        await rpcCall('timeline.clear');
+        allEvents.value = [];
+    } catch (err) {
+        console.error('Failed to clear timeline:', err);
+    }
 };
 
-// Clear timeline
-const clearTimeline = () => {
-    tsvscode.postMessage({
-        type: MessageTypes.CLEAR_TIMELINE
-    });
-    allEvents.value = [];
+const DEDICATED_KIND_ROUTES: Record<string, { routeName: string; paramKey: string; namespaced: boolean }> = {
+    Pod: { routeName: 'podoverview', paramKey: 'podname', namespaced: true },
+    Deployment: { routeName: 'deploymentoverview', paramKey: 'depname', namespaced: true },
+    ReplicaSet: { routeName: 'replsetoverview', paramKey: 'rsname', namespaced: true },
+    Service: { routeName: 'svcoverview', paramKey: 'svcname', namespaced: true },
+    ConfigMap: { routeName: 'configmapoverview', paramKey: 'cmname', namespaced: true },
+    Secret: { routeName: 'secretoverview', paramKey: 'secretname', namespaced: true },
+    Ingress: { routeName: 'ingressoverview', paramKey: 'ingressname', namespaced: true },
+    ServiceAccount: { routeName: 'saoverview', paramKey: 'saname', namespaced: true },
+    Role: { routeName: 'roleoverview', paramKey: 'rolename', namespaced: true },
+    RoleBinding: { routeName: 'rolebindoverview', paramKey: 'rolebindname', namespaced: true },
+    Node: { routeName: 'nodeoverview', paramKey: 'nodename', namespaced: false },
+    ClusterRole: { routeName: 'clusterRoleoverview', paramKey: 'crname', namespaced: false },
+    ClusterRoleBinding: { routeName: 'clusterRoleBindoverview', paramKey: 'crbname', namespaced: false },
 };
 
-// Navigate to resource
 const navigateToResource = (event: TimelineEvent) => {
-    // TODO: Implement navigation to resource details
-    console.log('Navigate to:', event.resourceKind, event.resourceName, event.namespace);
+    if (!event.resourceKind || !event.resourceName) {
+        return;
+    }
+
+    const dedicated = DEDICATED_KIND_ROUTES[event.resourceKind];
+    if (dedicated) {
+        if (dedicated.namespaced && event.namespace) {
+            globalStore.setNamespace(event.namespace);
+        } else if (!dedicated.namespaced) {
+            globalStore.setNamespace(null);
+        }
+        router.push({
+            name: dedicated.routeName,
+            params: { [dedicated.paramKey]: event.resourceName },
+        });
+        return;
+    }
+
+    const isNamespaced = Boolean(event.namespace);
+    if (isNamespaced) {
+        globalStore.setNamespace(event.namespace);
+    }
+    router.push({
+        name: 'genericresourceoverview',
+        params: { kind: event.resourceKind.toLowerCase(), name: event.resourceName },
+        query: {
+            namespaced: isNamespaced ? 'true' : 'false',
+            displayKind: event.resourceKind,
+        },
+    });
 };
 
 onMounted(() => {
-    window.addEventListener('message', handleMessage);
     loadEvents();
-});
-
-onUnmounted(() => {
-    window.removeEventListener('message', handleMessage);
 });
 </script>
 
