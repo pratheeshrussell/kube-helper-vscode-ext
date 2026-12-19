@@ -8,15 +8,30 @@
             :category-options="categoryOptions"
             :layout-direction="selectedLayoutDirection"
             :is-group-pods="isGroupPods"
+            :is-blast-mode="isBlastMode"
+            :broken-link-count="brokenLinkCount"
+            :warning-link-count="warningLinkCount"
+            :show-broken-only="showBrokenOnly"
             @update:view-mode="setViewMode"
             @update:health-filter="setHealthFilter"
             @update:category="onCategoryChange"
             @toggle-layout="toggleLayoutDirection"
             @toggle-group-pods="toggleGroupPods"
             @toggle-expand-all="toggleExpandCollapseAll"
+            @toggle-blast-mode="toggleBlastMode"
+            @toggle-broken-only="toggleBrokenOnly"
             @fit-view="onFitView"
             @refresh="getGraphData"
         />
+
+        <!-- Blast Radius Impact Banner -->
+        <div v-if="blastResult" class="blast-indicator-bar">
+            <span>
+                <i class="pi pi-bolt me-1" />
+                <strong>Blast Radius ({{ blastTargetLabel }})</strong> — {{ blastResult.summaryText }}
+            </span>
+            <Button label="Clear Blast Radius" size="small" text class="clear-blast-btn" @click="clearBlastRadius" />
+        </div>
 
         <!-- Active Filter Notification Bar -->
         <div v-if="hiddenFilterCount > 0" class="filter-indicator-bar">
@@ -107,6 +122,7 @@ import { VueFlow, useVueFlow } from '@vue-flow/core';
 import { Controls } from '@vue-flow/controls';
 import { globalStore } from '../../store/store';
 import { parseGraphData, type ParseGraphResult } from '../../utils/graph-parser';
+import { computeBlastRadius, type BlastRadiusResult } from '@common/graphAnalysis';
 import type { Node, Edge } from '@vue-flow/core';
 import ResourceGraphNode from './ResourceGraphNode.vue';
 import GraphToolbar, { type HealthFilter } from './GraphToolbar.vue';
@@ -158,6 +174,11 @@ const collapsedNodeIds = ref<Set<string>>(new Set());
 
 const selectedHealthFilter = ref<HealthFilter>('all');
 const selectedCategory = ref<string>('all');
+const isBlastMode = ref(false);
+const blastResult = ref<BlastRadiusResult | null>(null);
+const brokenLinkCount = ref(0);
+const warningLinkCount = ref(0);
+const showBrokenOnly = ref(false);
 
 const categoryOptions = [
     { label: 'All Kinds', value: 'all' },
@@ -169,21 +190,50 @@ const categoryOptions = [
 
 const { onPaneClick, onNodeClick, getConnectedEdges, fitView } = useVueFlow({ id: 'main-resource-graph' });
 
+const blastTargetLabel = computed(() => {
+    if (!blastResult.value) return '';
+    const node = nodes.value.find((n) => n.id === blastResult.value?.targetId);
+    if (!node) return blastResult.value.targetId;
+    return `${node.data.resourceType}/${node.data.name}`;
+});
+
 const filteredNodes = computed(() => {
-    if (!searchQuery.value) {
-        return nodes.value.map((node) => ({
-            ...node,
-            style: { ...node.style, opacity: 1 },
-        }));
-    }
-    const query = searchQuery.value.toLowerCase();
+    const query = searchQuery.value.trim().toLowerCase();
+    const blast = blastResult.value;
+
     return nodes.value.map((node) => {
-        const name = (node.data.name || '').toLowerCase();
-        const type = (node.data.resourceType || '').toLowerCase();
-        const isMatch = name.includes(query) || type.includes(query);
+        let opacity = 1;
+        let blastRole: 'target' | 'impacted' | 'dimmed' | null = null;
+
+        if (blast) {
+            if (node.id === blast.targetId) {
+                blastRole = 'target';
+                opacity = 1;
+            } else if (blast.impactedNodeIds.has(node.id)) {
+                blastRole = 'impacted';
+                opacity = 1;
+            } else {
+                blastRole = 'dimmed';
+                opacity = 0.18;
+            }
+        }
+
+        if (query) {
+            const name = (node.data.name || '').toLowerCase();
+            const type = (node.data.resourceType || '').toLowerCase();
+            const isMatch = name.includes(query) || type.includes(query);
+            if (!isMatch) {
+                opacity = Math.min(opacity, 0.2);
+            }
+        }
+
         return {
             ...node,
-            style: { ...node.style, opacity: isMatch ? 1 : 0.2 },
+            data: {
+                ...node.data,
+                blastRole,
+            },
+            style: { ...node.style, opacity },
         };
     });
 });
@@ -207,9 +257,23 @@ const updateGraphLayout = async () => {
         getDescendantIds(parentId, parentToChildrenMap.value).forEach((id) => hiddenCollapsedIds.add(id));
     });
 
+    const brokenEndpointNodeIds = new Set<string>();
+    if (showBrokenOnly.value) {
+        allParsedEdges.value.forEach((e) => {
+            if (e.data?.isBroken) {
+                brokenEndpointNodeIds.add(e.source);
+                brokenEndpointNodeIds.add(e.target);
+            }
+        });
+    }
+
     const visibleNodes = allParsedNodes.value
         .filter((n) => {
             if (hiddenCollapsedIds.has(n.id)) return false;
+
+            if (showBrokenOnly.value) {
+                if (!brokenEndpointNodeIds.has(n.id) && !n.data.isMissing) return false;
+            }
 
             if (selectedViewMode.value === 'workload') {
                 if (selectedHealthFilter.value !== 'all') {
@@ -252,6 +316,12 @@ const processParsedGraph = async (parseResult: ParseGraphResult) => {
     allParsedEdges.value = parseResult.edges;
     parentToChildrenMap.value = parseResult.parentToChildren;
     childToParentsMap.value = parseResult.childToParents;
+    brokenLinkCount.value = parseResult.brokenLinkCount || 0;
+    warningLinkCount.value = parseResult.warningLinkCount || 0;
+    if (brokenLinkCount.value === 0 && warningLinkCount.value === 0) {
+        showBrokenOnly.value = false;
+    }
+    blastResult.value = null;
 
     const validIds = new Set(parseResult.nodes.map((n) => n.id));
     const nextCollapsed = new Set<string>();
@@ -320,8 +390,71 @@ const onCategoryChange = async (cat: string) => {
 const resetAllFilters = async () => {
     selectedHealthFilter.value = 'all';
     selectedCategory.value = 'all';
+    showBrokenOnly.value = false;
+    blastResult.value = null;
     collapsedNodeIds.value.clear();
     searchQuery.value = '';
+    await updateGraphLayout();
+    onFitView();
+};
+
+const clearBlastRadius = () => {
+    blastResult.value = null;
+    resetEdgeStyles();
+};
+
+const applyBlastRadiusForNode = (targetNodeId: string) => {
+    const analysisNodes = nodes.value.map((n) => ({
+        id: n.id,
+        resourceType: String(n.data.resourceType || ''),
+        name: String(n.data.name || ''),
+        isMissing: Boolean(n.data.isMissing),
+    }));
+    const analysisEdges = displayedEdges.value.map((e) => ({
+        id: e.id,
+        source: e.source,
+        target: e.target,
+        relation: e.data?.relation,
+        isBroken: Boolean(e.data?.isBroken),
+    }));
+
+    const result = computeBlastRadius(targetNodeId, analysisNodes, analysisEdges);
+    blastResult.value = result;
+
+    displayedEdges.value = displayedEdges.value.map((edge) => {
+        if (result.impactedEdgeIds.has(edge.id)) {
+            const color = edge.data?.isBroken ? '#ef4444' : '#f59e0b';
+            return {
+                ...edge,
+                animated: true,
+                style: {
+                    ...(edge.data?.originalStyle || {}),
+                    stroke: color,
+                    strokeWidth: 3.2,
+                    opacity: 1,
+                    filter: `drop-shadow(0 0 5px ${color}aa)`,
+                },
+            };
+        }
+        return {
+            ...edge,
+            style: { ...(edge.data?.originalStyle || {}), opacity: 0.12 },
+        };
+    });
+};
+
+const toggleBlastMode = () => {
+    isBlastMode.value = !isBlastMode.value;
+    if (!isBlastMode.value) {
+        clearBlastRadius();
+    } else if (selectedNode.value && nodes.value.some((n) => n.id === selectedNode.value?.id)) {
+        applyBlastRadiusForNode(selectedNode.value.id);
+    }
+};
+
+const toggleBrokenOnly = async () => {
+    showBrokenOnly.value = !showBrokenOnly.value;
+    blastResult.value = null;
     await updateGraphLayout();
     onFitView();
 };
@@ -425,6 +558,13 @@ const onNodeAction = async (action: { type: string; node: any; [key: string]: an
     const ctx = globalStore.context ?? undefined;
 
     switch (action.type) {
+        case 'blast-radius': {
+            isBlastMode.value = true;
+            if (action.id) {
+                applyBlastRadiusForNode(action.id);
+            }
+            break;
+        }
         case 'logs': {
             selectedNode.value = { id: `${type}/${name}`, data: node, position: { x: 0, y: 0 } };
             activeTab.value = 'logs';
@@ -507,8 +647,27 @@ const confirmDelete = async () => {
 
 onNodeClick((event) => {
     const node = event.node;
-    if (!node || node.data.isPodGroup || node.data.isExternalTraffic || node.data.isInternalTraffic) return;
+    if (!node || node.data.isExternalTraffic || node.data.isInternalTraffic) return;
 
+    if (node.data.isMissing) {
+        toast.add({
+            severity: 'warn',
+            summary: `Missing ${node.data.resourceType}: ${node.data.name}`,
+            detail: node.data.missingReason || 'Referenced resource does not exist in this namespace.',
+            life: 4000,
+        });
+        return;
+    }
+
+    if (isBlastMode.value) {
+        selectedNode.value = node;
+        applyBlastRadiusForNode(node.id);
+        return;
+    }
+
+    if (node.data.isPodGroup) return;
+
+    blastResult.value = null;
     selectedNode.value = node;
     activeTab.value = 'overview';
     isDescribeVisible.value = true;
@@ -567,6 +726,7 @@ watch(activeTab, (newTab) => {
 });
 
 onPaneClick(() => {
+    blastResult.value = null;
     resetEdgeStyles();
 });
 
@@ -580,7 +740,11 @@ const onKeyDown = (event: KeyboardEvent) => {
     if (event.key === 'Escape') {
         isDescribeVisible.value = false;
         isDeleteDialogVisible.value = false;
+        blastResult.value = null;
         resetEdgeStyles();
+    } else if (event.key === 'b' || event.key === 'B') {
+        event.preventDefault();
+        toggleBlastMode();
     } else if (event.key === 'f' || event.key === 'F') {
         event.preventDefault();
         onFitView();
@@ -619,6 +783,23 @@ onUnmounted(() => {
     display: flex;
     flex-direction: column;
     background-color: var(--bg-color, #121212);
+}
+
+.blast-indicator-bar {
+    background: rgba(245, 158, 11, 0.14);
+    border-bottom: 1px solid rgba(245, 158, 11, 0.35);
+    padding: 5px 1rem;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 0.85rem;
+    color: #fde68a;
+}
+
+.clear-blast-btn {
+    padding: 0 6px !important;
+    font-size: 0.8rem !important;
+    color: #fbbf24 !important;
 }
 
 .filter-indicator-bar {

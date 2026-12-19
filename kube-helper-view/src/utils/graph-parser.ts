@@ -9,12 +9,141 @@ import type {
     ServicePortInfo,
     NetworkPolicySummary
 } from '../types/graph.type';
+import { detectBrokenLinks } from '@common/graphAnalysis';
 
 export interface ParseGraphResult {
     nodes: VueFlowNode[];
     edges: VueFlowEdge[];
     parentToChildren: Record<string, string[]>;
     childToParents: Record<string, string[]>;
+    brokenLinkCount?: number;
+    warningLinkCount?: number;
+}
+
+function applyBrokenLinks(params: {
+    allItems: any[];
+    endpointsByName: Map<string, any>;
+    nodes: VueFlowNode[];
+    edges: VueFlowEdge[];
+    addHierarchyLink: (parent: string, child: string) => void;
+    podNodeIdResolver: (pod: any) => string;
+    viewMode: 'workload' | 'traffic';
+}): { brokenLinkCount: number; warningLinkCount: number } {
+    const { allItems, endpointsByName, nodes, edges, addHierarchyLink, podNodeIdResolver, viewMode } = params;
+    const existingNodeIds = new Set(nodes.map((n) => n.id));
+    const findings = detectBrokenLinks({
+        allItems,
+        endpointsByName,
+        existingNodeIds,
+        podNodeIdResolver,
+    });
+
+    for (const f of findings) {
+        const isCritical = f.severity === 'critical';
+        const strokeColor = isCritical ? '#ef4444' : '#f59e0b';
+        const brokenStyle = {
+            stroke: strokeColor,
+            strokeWidth: 2.2,
+            strokeDasharray: '6,4',
+        };
+        const labelBgStyle = {
+            fill: isCritical ? '#450a0a' : '#451a03',
+            fillOpacity: 0.92,
+        };
+        const labelStyle = {
+            fill: isCritical ? '#fca5a5' : '#fde68a',
+            fontSize: '11px',
+            fontWeight: 600,
+        };
+
+        if (f.createMissingNode) {
+            if (!nodes.some((n) => n.id === f.targetId)) {
+                nodes.push({
+                    id: f.targetId,
+                    data: {
+                        resourceType: f.targetKind,
+                        name: f.targetName,
+                        health: {
+                            status: 'degraded',
+                            reason: f.label,
+                            message: f.reason,
+                        },
+                        isMissing: true,
+                        missingReason: f.reason,
+                        isPodGroup: false,
+                        viewMode,
+                    },
+                    position: { x: 0, y: 0 },
+                    type: 'custom',
+                });
+            }
+
+            if (!edges.some((e) => e.id === f.id)) {
+                edges.push({
+                    id: f.id,
+                    source: f.sourceId,
+                    target: f.targetId,
+                    label: f.label,
+                    animated: true,
+                    markerEnd: 'arrowclosed',
+                    type: 'smoothstep',
+                    style: brokenStyle,
+                    labelBgStyle,
+                    labelStyle,
+                    data: {
+                        originalStyle: brokenStyle,
+                        relation: 'broken',
+                        isBroken: true,
+                        brokenReason: f.reason,
+                        brokenSeverity: f.severity,
+                    },
+                });
+                addHierarchyLink(f.sourceId, f.targetId);
+            }
+
+            // Mark Service with 0 matching pods as degraded
+            if (f.targetKind === 'Endpoints') {
+                const svcNode = nodes.find((n) => n.id === f.sourceId);
+                if (svcNode) {
+                    svcNode.data.health = {
+                        status: 'degraded',
+                        reason: f.label,
+                        message: f.reason,
+                    };
+                }
+            }
+        } else {
+            // Highlight an existing edge as broken (e.g., 0 ready endpoints or port mismatch)
+            const existingEdge = edges.find(
+                (e) =>
+                    (e.source === f.sourceId && e.target === f.targetId) ||
+                    (e.source === f.targetId && e.target === f.sourceId)
+            );
+            if (existingEdge) {
+                const alreadyCritical = existingEdge.data?.brokenSeverity === 'critical';
+                if (!alreadyCritical || isCritical) {
+                    existingEdge.style = brokenStyle;
+                    existingEdge.animated = true;
+                    existingEdge.label = existingEdge.label
+                        ? `${existingEdge.label} · ${f.label}`
+                        : f.label;
+                    existingEdge.labelBgStyle = labelBgStyle;
+                    existingEdge.labelStyle = labelStyle;
+                    existingEdge.data = {
+                        ...(existingEdge.data || {}),
+                        originalStyle: brokenStyle,
+                        isBroken: true,
+                        brokenReason: f.reason,
+                        brokenSeverity: f.severity,
+                    };
+                }
+            }
+        }
+    }
+
+    const brokenLinkCount = findings.filter((f) => f.severity === 'critical').length;
+    const warningLinkCount = findings.filter((f) => f.severity === 'warning').length;
+    return { brokenLinkCount, warningLinkCount };
 }
 
 const TRAFFIC_COLORS = ['#3b82f6', '#10b981', '#8b5cf6', '#f59e0b', '#ec4899', '#06b6d4', '#f97316'];
@@ -172,7 +301,11 @@ export function extractExternalUrl(item: any): string | undefined {
 // ---------------------------------------------------------
 // Dedicated Traffic Flow Topology Generator
 // ---------------------------------------------------------
-function parseTrafficFlowGraph(allItems: any[], options: GraphParserOptions): ParseGraphResult {
+function parseTrafficFlowGraph(
+    allItems: any[],
+    options: GraphParserOptions,
+    endpointsByName: Map<string, any>
+): ParseGraphResult {
     const nodes: VueFlowNode[] = [];
     const edges: VueFlowEdge[] = [];
     const parentToChildren: Record<string, string[]> = {};
@@ -583,12 +716,35 @@ function parseTrafficFlowGraph(allItems: any[], options: GraphParserOptions): Pa
         }
     });
 
+    const shouldGroup = options.groupPods ?? true;
+    const { brokenLinkCount, warningLinkCount } = applyBrokenLinks({
+        allItems,
+        endpointsByName,
+        nodes,
+        edges,
+        addHierarchyLink,
+        podNodeIdResolver: (pod) => {
+            if (shouldGroup) {
+                const matchingSvc = services.find((svc) => {
+                    const sel = svc.spec?.selector;
+                    if (!sel || !pod.metadata?.labels) return false;
+                    return Object.entries(sel).every(([k, v]) => pod.metadata.labels[k] === v);
+                });
+                if (matchingSvc) {
+                    return `PodGroup/Service/${matchingSvc.metadata.name}`;
+                }
+            }
+            return `Pod/${pod.metadata.name}`;
+        },
+        viewMode: 'traffic',
+    });
+
     nodes.forEach(node => {
         const children = parentToChildren[node.id] || [];
         node.data.childCount = children.length;
     });
 
-    return { nodes, edges, parentToChildren, childToParents };
+    return { nodes, edges, parentToChildren, childToParents, brokenLinkCount, warningLinkCount };
 }
 
 
@@ -600,14 +756,22 @@ export function parseGraphData(
     options: GraphParserOptions = { groupPods: true, viewMode: 'workload' }
 ): ParseGraphResult {
     const allItems: any[] = [];
+    const endpointsByName = new Map<string, any>();
     const ignoreResources = ['event', 'endpoints', 'endpointslices'];
 
-    // Collect all raw resources
+    // Collect all raw resources (retaining Endpoints for broken-link analysis)
     Object.values(resources).forEach(list => {
         if (list && list.items) {
             list.items.forEach((item: any) => {
                 const kind = item.kind?.toLowerCase();
-                if (!kind || ignoreResources.includes(kind)) {
+                if (!kind) {
+                    return;
+                }
+                if (kind === 'endpoints' && item.metadata?.name) {
+                    endpointsByName.set(item.metadata.name, item);
+                    return;
+                }
+                if (ignoreResources.includes(kind)) {
                     return;
                 }
                 allItems.push(item);
@@ -617,7 +781,7 @@ export function parseGraphData(
 
     // If Traffic Flow mode requested, delegate to dedicated traffic pipeline
     if (options.viewMode === 'traffic') {
-        return parseTrafficFlowGraph(allItems, options);
+        return parseTrafficFlowGraph(allItems, options, endpointsByName);
     }
 
     // Default: Workload Hierarchy Graph
@@ -755,7 +919,7 @@ export function parseGraphData(
                     markerEnd: 'arrowclosed',
                     type: 'smoothstep',
                     style: edgeStyle,
-                    data: { originalStyle: edgeStyle }
+                    data: { originalStyle: edgeStyle, relation: 'owns' }
                 });
                 addHierarchyLink(parentNodeId, podGroupId);
             }
@@ -811,7 +975,7 @@ export function parseGraphData(
                         markerEnd: 'arrowclosed',
                         type: 'smoothstep',
                         style: edgeStyle,
-                        data: { originalStyle: edgeStyle }
+                        data: { originalStyle: edgeStyle, relation: 'owns' }
                     });
                     addHierarchyLink(toId, fromId);
                 }
@@ -856,7 +1020,7 @@ export function parseGraphData(
                             animated: true,
                             markerEnd: 'arrowclosed',
                             style: edgeStyle,
-                            data: { originalStyle: edgeStyle }
+                            data: { originalStyle: edgeStyle, relation: kind === 'service' ? 'routes' : 'owns' }
                         });
                         addHierarchyLink(fromId, targetNodeId);
                     }
@@ -864,68 +1028,86 @@ export function parseGraphData(
             });
         }
 
-        // 3. Volume and Config References
-        const processVolumeEdges = (podItem: any, sourceNodeId: string) => {
+        // 3. Volume, Env, and ServiceAccount Config References
+        const addConfigEdge = (sourceNodeId: string, targetId: string, edgeId: string) => {
+            if (!nodes.find(n => n.id === targetId)) return;
+            if (edges.some(e => e.id === edgeId)) return;
+            const edgeStyle = { stroke: '#94a3b8', strokeWidth: 1.2, strokeDasharray: '3,3' };
+            edges.push({
+                id: edgeId,
+                source: sourceNodeId,
+                target: targetId,
+                animated: false,
+                markerEnd: 'arrow',
+                style: edgeStyle,
+                data: { originalStyle: edgeStyle, relation: 'config' },
+            });
+            addHierarchyLink(sourceNodeId, targetId);
+        };
+
+        const processPodConfigEdges = (podItem: any, sourceNodeId: string) => {
             if (podItem.spec?.volumes) {
                 podItem.spec.volumes.forEach((volume: any) => {
-                    if (volume.configMap) {
-                        const targetId = `ConfigMap/${volume.configMap.name}`;
-                        if (nodes.find(n => n.id === targetId)) {
-                            const edgeId = `${sourceNodeId}-cm-${volume.configMap.name}`;
-                            if (!edges.some(e => e.id === edgeId)) {
-                                const edgeStyle = { stroke: '#94a3b8', strokeWidth: 1.2, strokeDasharray: '3,3' };
-                                edges.push({ 
-                                    id: edgeId, 
-                                    source: sourceNodeId, 
-                                    target: targetId, 
-                                    animated: false, 
-                                    markerEnd: 'arrow',
-                                    style: edgeStyle,
-                                    data: { originalStyle: edgeStyle }
-                                });
-                                addHierarchyLink(sourceNodeId, targetId);
-                            }
-                        }
+                    if (volume.configMap?.name) {
+                        addConfigEdge(
+                            sourceNodeId,
+                            `ConfigMap/${volume.configMap.name}`,
+                            `${sourceNodeId}-cm-${volume.configMap.name}`
+                        );
                     }
-                    if (volume.secret) {
-                        const targetId = `Secret/${volume.secret.secretName}`;
-                        if (nodes.find(n => n.id === targetId)) {
-                            const edgeId = `${sourceNodeId}-secret-${volume.secret.secretName}`;
-                            if (!edges.some(e => e.id === edgeId)) {
-                                const edgeStyle = { stroke: '#94a3b8', strokeWidth: 1.2, strokeDasharray: '3,3' };
-                                edges.push({ 
-                                    id: edgeId, 
-                                    source: sourceNodeId, 
-                                    target: targetId, 
-                                    animated: false, 
-                                    markerEnd: 'arrow',
-                                    style: edgeStyle,
-                                    data: { originalStyle: edgeStyle }
-                                });
-                                addHierarchyLink(sourceNodeId, targetId);
-                            }
-                        }
+                    if (volume.secret?.secretName) {
+                        addConfigEdge(
+                            sourceNodeId,
+                            `Secret/${volume.secret.secretName}`,
+                            `${sourceNodeId}-secret-${volume.secret.secretName}`
+                        );
                     }
-                    if (volume.persistentVolumeClaim) {
-                        const targetId = `PersistentVolumeClaim/${volume.persistentVolumeClaim.claimName}`;
-                        if (nodes.find(n => n.id === targetId)) {
-                            const edgeId = `${sourceNodeId}-pvc-${volume.persistentVolumeClaim.claimName}`;
-                            if (!edges.some(e => e.id === edgeId)) {
-                                const edgeStyle = { stroke: '#94a3b8', strokeWidth: 1.2, strokeDasharray: '3,3' };
-                                edges.push({ 
-                                    id: edgeId, 
-                                    source: sourceNodeId, 
-                                    target: targetId, 
-                                    animated: false, 
-                                    markerEnd: 'arrow',
-                                    style: edgeStyle,
-                                    data: { originalStyle: edgeStyle }
-                                });
-                                addHierarchyLink(sourceNodeId, targetId);
-                            }
-                        }
+                    if (volume.persistentVolumeClaim?.claimName) {
+                        addConfigEdge(
+                            sourceNodeId,
+                            `PersistentVolumeClaim/${volume.persistentVolumeClaim.claimName}`,
+                            `${sourceNodeId}-pvc-${volume.persistentVolumeClaim.claimName}`
+                        );
                     }
                 });
+            }
+
+            const containers: any[] = [
+                ...(Array.isArray(podItem.spec?.initContainers) ? podItem.spec.initContainers : []),
+                ...(Array.isArray(podItem.spec?.containers) ? podItem.spec.containers : []),
+            ];
+            containers.forEach((c: any) => {
+                (Array.isArray(c?.envFrom) ? c.envFrom : []).forEach((src: any) => {
+                    if (src?.configMapRef?.name) {
+                        addConfigEdge(
+                            sourceNodeId,
+                            `ConfigMap/${src.configMapRef.name}`,
+                            `${sourceNodeId}-cm-${src.configMapRef.name}`
+                        );
+                    }
+                    if (src?.secretRef?.name) {
+                        addConfigEdge(
+                            sourceNodeId,
+                            `Secret/${src.secretRef.name}`,
+                            `${sourceNodeId}-secret-${src.secretRef.name}`
+                        );
+                    }
+                });
+                (Array.isArray(c?.env) ? c.env : []).forEach((envItem: any) => {
+                    if (envItem?.valueFrom?.configMapKeyRef?.name) {
+                        const cmName = envItem.valueFrom.configMapKeyRef.name;
+                        addConfigEdge(sourceNodeId, `ConfigMap/${cmName}`, `${sourceNodeId}-cm-${cmName}`);
+                    }
+                    if (envItem?.valueFrom?.secretKeyRef?.name) {
+                        const secName = envItem.valueFrom.secretKeyRef.name;
+                        addConfigEdge(sourceNodeId, `Secret/${secName}`, `${sourceNodeId}-secret-${secName}`);
+                    }
+                });
+            });
+
+            if (podItem.spec?.serviceAccountName) {
+                const saName = podItem.spec.serviceAccountName;
+                addConfigEdge(sourceNodeId, `ServiceAccount/${saName}`, `${sourceNodeId}-sa-${saName}`);
             }
         };
 
@@ -934,30 +1116,87 @@ export function parseGraphData(
             if (isGrouped) {
                 const owner = item.metadata.ownerReferences?.[0];
                 if (owner) {
-                    processVolumeEdges(item, `PodGroup/${owner.kind}/${owner.name}`);
+                    processPodConfigEdges(item, `PodGroup/${owner.kind}/${owner.name}`);
                 }
             } else {
-                processVolumeEdges(item, fromId);
+                processPodConfigEdges(item, fromId);
             }
         }
 
-        // Ingress -> Service
-        if (kind === 'ingress' && item.spec?.rules) {
-            item.spec.rules.forEach((rule: any) => {
-                rule.http?.paths?.forEach((path: any) => {
-                    if (path.backend?.service?.name) {
-                        const targetId = `Service/${path.backend.service.name}`;
-                        if (nodes.find(n => n.id === targetId)) {
-                            const edgeId = `${fromId}-svc-${path.backend.service.name}`;
-                            if (!edges.some(e => e.id === edgeId)) {
-                                edges.push({ id: edgeId, source: fromId, target: targetId, animated: true, markerEnd: 'arrow' });
-                                addHierarchyLink(fromId, targetId);
+        // HPA -> Target Workload
+        if (kind === 'horizontalpodautoscaler' && item.spec?.scaleTargetRef?.kind && item.spec?.scaleTargetRef?.name) {
+            const targetId = `${item.spec.scaleTargetRef.kind}/${item.spec.scaleTargetRef.name}`;
+            if (nodes.find(n => n.id === targetId)) {
+                const edgeId = `${fromId}-scales-${targetId}`;
+                if (!edges.some(e => e.id === edgeId)) {
+                    const edgeStyle = { stroke: '#06b6d4', strokeWidth: 1.5, strokeDasharray: '4,3' };
+                    edges.push({
+                        id: edgeId,
+                        source: fromId,
+                        target: targetId,
+                        animated: false,
+                        markerEnd: 'arrowclosed',
+                        style: edgeStyle,
+                        data: { originalStyle: edgeStyle, relation: 'scales' },
+                    });
+                    addHierarchyLink(fromId, targetId);
+                }
+            }
+        }
+
+        // Ingress -> Service & TLS Secrets
+        if (kind === 'ingress') {
+            if (item.spec?.rules) {
+                item.spec.rules.forEach((rule: any) => {
+                    rule.http?.paths?.forEach((path: any) => {
+                        if (path.backend?.service?.name) {
+                            const targetId = `Service/${path.backend.service.name}`;
+                            if (nodes.find(n => n.id === targetId)) {
+                                const edgeId = `${fromId}-svc-${path.backend.service.name}`;
+                                if (!edges.some(e => e.id === edgeId)) {
+                                    const edgeStyle = { stroke: '#3b82f6', strokeWidth: 1.8 };
+                                    edges.push({
+                                        id: edgeId,
+                                        source: fromId,
+                                        target: targetId,
+                                        animated: true,
+                                        markerEnd: 'arrow',
+                                        style: edgeStyle,
+                                        data: { originalStyle: edgeStyle, relation: 'routes' },
+                                    });
+                                    addHierarchyLink(fromId, targetId);
+                                }
                             }
                         }
+                    });
+                });
+            }
+            if (Array.isArray(item.spec?.tls)) {
+                item.spec.tls.forEach((tls: any) => {
+                    if (tls?.secretName) {
+                        addConfigEdge(fromId, `Secret/${tls.secretName}`, `${fromId}-tls-${tls.secretName}`);
                     }
                 });
-            });
+            }
         }
+    });
+
+    const { brokenLinkCount, warningLinkCount } = applyBrokenLinks({
+        allItems,
+        endpointsByName,
+        nodes,
+        edges,
+        addHierarchyLink,
+        podNodeIdResolver: (pod) => {
+            if (groupedPodUids.has(pod.metadata?.uid || pod.metadata?.name)) {
+                const owner = pod.metadata?.ownerReferences?.[0];
+                if (owner) {
+                    return `PodGroup/${owner.kind}/${owner.name}`;
+                }
+            }
+            return `Pod/${pod.metadata?.name}`;
+        },
+        viewMode: 'workload',
     });
 
     nodes.forEach(node => {
@@ -965,7 +1204,7 @@ export function parseGraphData(
         node.data.childCount = children.length;
     });
 
-    return { nodes, edges, parentToChildren, childToParents };
+    return { nodes, edges, parentToChildren, childToParents, brokenLinkCount, warningLinkCount };
 }
 
 export function mapArgoHealth(status?: string): HealthInfo['status'] {
