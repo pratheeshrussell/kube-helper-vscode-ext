@@ -20,6 +20,7 @@ import {
 import { emptyClusterStats, parseClusterStats } from './statsParser';
 import { parseNodeMetricsOutput, parsePodMetricsOutput } from './metricsParser';
 import { NodeMetricItem, PodMetricItem } from '../../common/rpcTypes';
+import { logger } from '../support/logger';
 
 const execFileAsync = promisify(execFile);
 
@@ -67,6 +68,9 @@ export class KubectlClient implements KubeClient {
         } catch (error: any) {
             const stderr = typeof error?.stderr === 'string' ? error.stderr.trim() : '';
             const message = stderr || (error instanceof Error ? error.message : String(error));
+            if (error?.code === 'ENOENT') {
+                logger.error('KubectlClient', 'kubectl binary not found in PATH', error);
+            }
             return {
                 ok: false,
                 error: message,
@@ -230,7 +234,7 @@ export class KubectlClient implements KubeClient {
         }
         const res = await this.execKubectlJson<{ items?: any[] }>(args);
         if (!res.ok || !res.data) {
-            console.error('Failed to fetch cluster stats:', res.error);
+            logger.error('KubectlClient', 'Failed to fetch cluster stats', res.error);
             return emptyClusterStats();
         }
         return parseClusterStats(res.data.items || []);

@@ -2,6 +2,10 @@ import { ChildProcess, spawn } from 'child_process';
 import { randomUUID } from 'crypto';
 import * as vscode from 'vscode';
 import { PortForwardInfo } from '../../common/rpcTypes';
+import { logger } from './logger';
+import { terminateProcess } from './processKiller';
+
+const FORCE_KILL_GRACE_MS = 2000;
 
 interface ManagedPortForward {
     info: PortForwardInfo;
@@ -51,11 +55,19 @@ export class PortForwardManager implements vscode.Disposable {
         const proc = spawn('kubectl', args);
         const managed: ManagedPortForward = { info, process: proc };
         this.forwards.set(id, managed);
+        logger.info(
+            'PortForwardManager',
+            `Starting port-forward localhost:${params.localPort} -> ${params.target}:${params.remotePort} (ns=${params.namespace || 'default'}, ctx=${params.context || 'current'})`
+        );
 
         proc.stdout?.on('data', (chunk: Buffer) => {
             const text = chunk.toString();
             if (text.includes('Forwarding from') && managed.info.status === 'starting') {
                 managed.info.status = 'running';
+                logger.info(
+                    'PortForwardManager',
+                    `Active port-forward localhost:${params.localPort} -> ${params.target}:${params.remotePort}`
+                );
                 this.notifyChanged();
             }
         });
@@ -67,6 +79,10 @@ export class PortForwardManager implements vscode.Disposable {
                 if (managed.info.status !== 'running') {
                     managed.info.status = 'error';
                 }
+                logger.warn(
+                    'PortForwardManager',
+                    `Port-forward ${params.target} (${params.localPort}:${params.remotePort}) stderr: ${msg}`
+                );
                 this.notifyChanged();
             }
         });
@@ -74,19 +90,33 @@ export class PortForwardManager implements vscode.Disposable {
         proc.on('error', (err) => {
             managed.info.status = 'error';
             managed.info.error = err.message;
+            logger.error(
+                'PortForwardManager',
+                `Port-forward ${params.target} (${params.localPort}:${params.remotePort}) spawn error`,
+                err
+            );
             this.notifyChanged();
         });
 
-        proc.on('exit', (code) => {
+        proc.on('exit', (code, signal) => {
             const existing = this.forwards.get(id);
             if (!existing) {
                 return;
             }
             if (code !== 0 && code !== null && existing.info.status !== 'stopped') {
+                logger.warn(
+                    'PortForwardManager',
+                    `Port-forward ${params.target} (${params.localPort}:${params.remotePort}) exited unexpectedly (code=${code}, signal=${signal || 'none'}): ${existing.info.error || 'no stderr'}`
+                );
                 vscode.window.showWarningMessage(
                     `Port-forward ${params.target} (${params.localPort}:${params.remotePort}) exited: ${
                         existing.info.error || `code ${code}`
                     }`
+                );
+            } else {
+                logger.info(
+                    'PortForwardManager',
+                    `Port-forward ${params.target} (${params.localPort}:${params.remotePort}) exited (code=${code ?? 'null'}, signal=${signal || 'none'})`
                 );
             }
             this.forwards.delete(id);
@@ -102,11 +132,19 @@ export class PortForwardManager implements vscode.Disposable {
         if (!managed) {
             return;
         }
+        const { target, localPort, remotePort } = managed.info;
         managed.info.status = 'stopped';
         this.forwards.delete(id);
-        if (!managed.process.killed) {
-            managed.process.kill('SIGTERM');
-        }
+        logger.info('PortForwardManager', `Stopping port-forward localhost:${localPort} -> ${target}:${remotePort}`);
+        terminateProcess(managed.process, {
+            graceMs: FORCE_KILL_GRACE_MS,
+            onForceKill: () => {
+                logger.warn(
+                    'PortForwardManager',
+                    `Port-forward localhost:${localPort} -> ${target}:${remotePort} did not exit after SIGTERM; sending SIGKILL`
+                );
+            },
+        });
         this.notifyChanged();
     }
 

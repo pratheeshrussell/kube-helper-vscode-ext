@@ -2,6 +2,10 @@ import { ChildProcess, spawn } from 'child_process';
 import { randomUUID } from 'crypto';
 import * as vscode from 'vscode';
 import { postPushEvent } from '../rpc/rpcHandler';
+import { logger } from './logger';
+import { terminateProcess } from './processKiller';
+
+const FORCE_KILL_GRACE_MS = 2000;
 
 export interface StartLogStreamParams {
     resourceType?: string;
@@ -70,6 +74,7 @@ export class LogStreamManager implements vscode.Disposable {
             stopped: false,
         };
         this.streams.set(streamId, managed);
+        logger.info('LogStreamManager', `Started log stream ${streamId}: kubectl ${args.join(' ')}`);
 
         const emitChunk = (chunk: Buffer) => {
             if (managed.stopped) {
@@ -89,6 +94,7 @@ export class LogStreamManager implements vscode.Disposable {
         proc.stderr?.on('data', emitChunk);
 
         proc.on('error', (err) => {
+            logger.error('LogStreamManager', `Log stream ${streamId} error`, err);
             if (!managed.stopped) {
                 this.streams.delete(streamId);
                 try {
@@ -127,9 +133,16 @@ export class LogStreamManager implements vscode.Disposable {
         }
         managed.stopped = true;
         this.streams.delete(streamId);
-        if (!managed.process.killed) {
-            managed.process.kill('SIGTERM');
-        }
+        logger.info('LogStreamManager', `Stopping log stream ${streamId}`);
+        terminateProcess(managed.process, {
+            graceMs: FORCE_KILL_GRACE_MS,
+            onForceKill: () => {
+                logger.warn(
+                    'LogStreamManager',
+                    `Log stream ${streamId} did not exit after SIGTERM; sending SIGKILL`
+                );
+            },
+        });
     }
 
     stopForWebview(webview: vscode.Webview): void {

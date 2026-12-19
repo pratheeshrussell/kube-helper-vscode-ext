@@ -14,11 +14,14 @@ import { PortForwardManager, showPortForwardQuickPick } from './support/portForw
 import { ContextStatusBar } from './support/contextStatusBar';
 import { LogStreamManager } from './support/logStreamManager';
 import { DiffContentProvider, KUBE_DIFF_SCHEME } from './providers/diffContentProvider';
+import { initLogger, logger } from './support/logger';
 
 let portForwardManager: PortForwardManager | undefined;
 let logStreamManager: LogStreamManager | undefined;
 
 export function activate(context: vscode.ExtensionContext) {
+	const loggerDisposable = initLogger();
+	logger.info('Extension', 'Kube Helper activated');
 	const kubeClient: KubeClient = new KubectlClient();
 	portForwardManager = new PortForwardManager();
 	logStreamManager = new LogStreamManager();
@@ -68,6 +71,7 @@ export function activate(context: vscode.ExtensionContext) {
 	const fsProvider = new KubeResourceFileSystemProvider(kubeClient, originalProvider);
 
 	context.subscriptions.push(
+		loggerDisposable,
 		portForwardManager,
 		logStreamManager,
 		diffProvider,
@@ -90,7 +94,9 @@ export function activate(context: vscode.ExtensionContext) {
 
 // This method is called when your extension is deactivated
 export function deactivate() {
+	logger.info('Extension', 'Kube Helper deactivating');
 	EventWatcher.disposeAll();
 	portForwardManager?.stopAll();
 	logStreamManager?.disposeAll();
+	logger.dispose();
 }
