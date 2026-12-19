@@ -3,7 +3,9 @@
         <div class="timeline-header">
             <div class="timeline-title-group">
                 <h3>Events</h3>
-                <span class="event-count">{{ filteredEvents.length }}</span>
+                <span class="event-count">
+                    {{ activeFilterCount > 0 ? `${filteredEvents.length} / ${allEvents.length}` : filteredEvents.length }}
+                </span>
             </div>
             <div class="timeline-controls">
                 <Button
@@ -96,11 +98,27 @@
 
         <!-- Timeline Events -->
         <div class="timeline-scroll">
-            <Timeline :value="filteredEvents" align="left">
+            <Timeline v-if="visibleEvents.length > 0" :value="visibleEvents" align="left">
+                <template #marker="slotProps">
+                    <span
+                        class="timeline-dot"
+                        :class="`dot-${(slotProps.item?.eventType || 'NORMAL').toLowerCase()}`"
+                    />
+                </template>
                 <template #content="slotProps">
                     <TimelineEventItem :event="slotProps.item" @navigate="navigateToResource" />
                 </template>
             </Timeline>
+
+            <div v-if="remainingCount > 0" class="load-more-row">
+                <Button
+                    :label="`Show more (${Math.min(PAGE_SIZE, remainingCount)} of ${remainingCount} remaining)`"
+                    size="small"
+                    severity="secondary"
+                    text
+                    @click="visibleLimit += PAGE_SIZE"
+                />
+            </div>
 
             <div v-if="filteredEvents.length === 0" class="no-events">
                 <i class="pi pi-inbox" style="font-size: 1.75rem; color: var(--text-color-secondary)"></i>
@@ -111,7 +129,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue';
+import { ref, computed, onMounted, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import type { TimelineEvent, TimelineFilter } from '../../types/timeline.types';
 import TimelineEventItem from './TimelineEventItem.vue';
@@ -141,6 +159,8 @@ defineEmits<{
 const router = useRouter();
 const allEvents = ref<TimelineEvent[]>([]);
 const showFilterDialog = ref(false);
+const PAGE_SIZE = 30;
+const visibleLimit = ref(PAGE_SIZE);
 
 const filters = ref<TimelineFilter>({
     warningOnly: false,
@@ -217,6 +237,17 @@ const filteredEvents = computed(() => {
             return dateB - dateA;
         });
 });
+
+const visibleEvents = computed(() => filteredEvents.value.slice(0, visibleLimit.value));
+const remainingCount = computed(() => Math.max(0, filteredEvents.value.length - visibleEvents.value.length));
+
+watch(
+    filters,
+    () => {
+        visibleLimit.value = PAGE_SIZE;
+    },
+    { deep: true }
+);
 
 usePushEvent('timelineEventsSnapshot', (events) => {
     allEvents.value = (events || []) as TimelineEvent[];
@@ -306,6 +337,8 @@ onMounted(() => {
     flex-direction: column;
     height: 100%;
     min-height: 0;
+    min-width: 0;
+    font-family: var(--vscode-font-family, inherit);
 }
 
 .timeline-header {
@@ -321,11 +354,12 @@ onMounted(() => {
     display: flex;
     align-items: center;
     gap: 0.45rem;
+    min-width: 0;
 }
 
 .timeline-header h3 {
     margin: 0;
-    font-size: 0.95rem;
+    font-size: 0.92rem;
     font-weight: 600;
 }
 
@@ -336,19 +370,46 @@ onMounted(() => {
     background-color: var(--surface-card);
     border: 1px solid var(--surface-border);
     color: var(--text-color-secondary);
+    white-space: nowrap;
 }
 
 .timeline-controls {
     display: flex;
     align-items: center;
     gap: 0.15rem;
+    flex-shrink: 0;
 }
 
 .timeline-scroll {
     flex: 1 1 auto;
     min-height: 0;
+    min-width: 0;
     overflow-y: auto;
-    padding: 0.75rem 0.25rem 0.5rem 0;
+    overflow-x: hidden;
+    padding: 0.6rem 0.25rem 0.5rem 0.1rem;
+}
+
+.timeline-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    margin-top: 0.45rem;
+    flex-shrink: 0;
+    background-color: var(--p-sky-400, #38bdf8);
+}
+
+.timeline-dot.dot-warning {
+    background-color: var(--p-amber-400, #fbbf24);
+}
+
+.timeline-dot.dot-deleted {
+    background-color: var(--p-red-400, #f87171);
+}
+
+.load-more-row {
+    display: flex;
+    justify-content: center;
+    padding: 0.35rem 0 0.5rem;
 }
 
 .filter-options {
@@ -373,14 +434,28 @@ onMounted(() => {
     margin-top: 1rem;
 }
 
-/* Override PrimeVue Timeline styling to reduce padding */
-:deep(.p-timeline-event-opposite) {
-    flex: 0;
-    padding: 0;
+/* Tighten PrimeVue Timeline layout and prevent horizontal flex overflow */
+:deep(.p-timeline) {
+    width: 100%;
     min-width: 0;
 }
 
+:deep(.p-timeline-event) {
+    min-height: 0;
+    min-width: 0;
+}
+
+:deep(.p-timeline-event-opposite) {
+    display: none;
+}
+
+:deep(.p-timeline-event-separator) {
+    flex: 0 0 auto;
+}
+
 :deep(.p-timeline-event-content) {
-    padding-bottom: 1rem;
+    flex: 1 1 0%;
+    min-width: 0;
+    padding: 0 0 0.45rem 0.55rem;
 }
 </style>

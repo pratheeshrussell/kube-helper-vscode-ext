@@ -35,26 +35,28 @@ const handleNavigation = (view: string) => {
 <style scoped>
 .dashboard-tab {
     display: flex;
-    height: 100%;
-    min-height: 0;
+    align-items: flex-start;
+    width: 100%;
+    min-width: 0;
     gap: 0;
 }
 
 .dashboard-left {
-    flex: 1 1 65%;
+    flex: 1 1 0%;
     min-width: 0;
-    min-height: 0;
-    overflow-y: auto;
 }
 
 .dashboard-right {
-    flex: 0 0 35%;
-    max-width: 440px;
+    flex: 0 0 34%;
+    max-width: 420px;
     min-width: 280px;
-    min-height: 0;
+    position: sticky;
+    top: 0;
+    height: calc(100vh - 8.25rem);
+    max-height: calc(100vh - 8.25rem);
     display: flex;
     flex-direction: column;
-    padding: 0.75rem 0.85rem;
+    padding: 0.65rem 0.75rem;
     border-left: 1px solid var(--surface-border);
     overflow: hidden;
 }
@@ -62,7 +64,7 @@ const handleNavigation = (view: string) => {
 @media (max-width: 1024px) {
     .dashboard-tab {
         flex-direction: column;
-        height: auto;
+        align-items: stretch;
     }
 
     .dashboard-left,
@@ -70,13 +72,14 @@ const handleNavigation = (view: string) => {
         flex: 1 1 auto;
         max-width: none;
         min-width: 0;
-        overflow: visible;
     }
 
     .dashboard-right {
+        position: static;
+        height: 26rem;
+        max-height: 26rem;
         border-left: none;
         border-top: 1px solid var(--surface-border);
-        max-height: 30rem;
     }
 }
 </style>
