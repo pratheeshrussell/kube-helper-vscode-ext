@@ -18,6 +18,8 @@ import { DiffContentProvider } from '../providers/diffContentProvider';
 import { defaultHelmService, HelmService } from '../support/helmService';
 import { analyzeResource } from '../diagnostics/rootCauseAnalyzer';
 import { handoverPromptToChat } from '../diagnostics/chatHandover';
+import { inspectSecretObject } from '../support/secretInspector';
+import { collectReferencedEnvSources, resolvePodEnvEntries } from '../support/envResolver';
 
 export interface RpcHandlerDeps {
     kubeClient: KubeClient;
@@ -493,6 +495,79 @@ export async function handleRpcMessage(
                 const p = params as RpcRequestMap['helm.rollback'];
                 const helm = deps.helmService ?? defaultHelmService;
                 sendResult(webview, id, await helm.rollback(p));
+                break;
+            }
+            case 'secret.inspect': {
+                const p = params as RpcRequestMap['secret.inspect'];
+                const res = await deps.kubeClient.getResource<any>({
+                    resourceType: 'secret',
+                    name: p.name,
+                    namespace: p.namespace,
+                    context: p.context,
+                    output: 'json',
+                });
+                if (!res.ok || !res.data) {
+                    sendError(webview, id, res.error || 'Failed to load secret');
+                    break;
+                }
+                sendSuccess(webview, id, inspectSecretObject(res.data));
+                break;
+            }
+            case 'pod.inspectEnv': {
+                const p = params as RpcRequestMap['pod.inspectEnv'];
+                const podRes = await deps.kubeClient.getResource<any>({
+                    resourceType: 'pod',
+                    name: p.name,
+                    namespace: p.namespace,
+                    context: p.context,
+                    output: 'json',
+                });
+                if (!podRes.ok || !podRes.data) {
+                    sendError(webview, id, podRes.error || 'Failed to load pod');
+                    break;
+                }
+                const refs = collectReferencedEnvSources(podRes.data);
+                const configMaps = new Map<string, any>();
+                const secrets = new Map<string, any>();
+                const cmErrors = new Map<string, string>();
+                const secretErrors = new Map<string, string>();
+
+                await Promise.all([
+                    ...refs.configMaps.map(async (cmName) => {
+                        const res = await deps.kubeClient.getResource<any>({
+                            resourceType: 'configmap',
+                            name: cmName,
+                            namespace: p.namespace,
+                            context: p.context,
+                            output: 'json',
+                        });
+                        if (res.ok && res.data) {
+                            configMaps.set(cmName, res.data);
+                        } else {
+                            cmErrors.set(cmName, res.error || 'Failed to load ConfigMap');
+                        }
+                    }),
+                    ...refs.secrets.map(async (secretName) => {
+                        const res = await deps.kubeClient.getResource<any>({
+                            resourceType: 'secret',
+                            name: secretName,
+                            namespace: p.namespace,
+                            context: p.context,
+                            output: 'json',
+                        });
+                        if (res.ok && res.data) {
+                            secrets.set(secretName, res.data);
+                        } else {
+                            secretErrors.set(secretName, res.error || 'Failed to load Secret');
+                        }
+                    }),
+                ]);
+
+                const entries = resolvePodEnvEntries(podRes.data, configMaps, secrets, {
+                    configMaps: cmErrors,
+                    secrets: secretErrors,
+                });
+                sendSuccess(webview, id, entries);
                 break;
             }
             case 'terminal.run': {

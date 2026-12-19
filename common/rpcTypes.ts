@@ -66,6 +66,83 @@ export interface ClusterIssue {
     restarts?: number;
 }
 
+export type TlsCertificateStatus = 'valid' | 'expiring_soon' | 'expired' | 'not_yet_valid';
+
+export interface TlsCertificateInfo {
+    index: number;
+    subject: string;
+    issuer: string;
+    subjectAltNames: string[];
+    validFrom: string;
+    validTo: string;
+    daysUntilExpiry: number;
+    status: TlsCertificateStatus;
+    serialNumber: string;
+    fingerprint256: string;
+    keyType?: string;
+    keySizeBits?: number;
+    isCa: boolean;
+    isSelfSigned: boolean;
+    keyUsage?: string[];
+}
+
+export interface SecretCertificateGroup {
+    key: string;
+    certs: TlsCertificateInfo[];
+    error?: string;
+}
+
+export interface DockerRegistryEntry {
+    registry: string;
+    username?: string;
+    email?: string;
+    hasAuth: boolean;
+    hasPassword: boolean;
+    password?: string;
+}
+
+export interface SecretInspectionResult {
+    secretType: string;
+    certificates: SecretCertificateGroup[];
+    dockerRegistries: DockerRegistryEntry[];
+    dockerParseError?: string;
+    tlsKeyMatch?: boolean;
+    tlsKeyMatchError?: string;
+}
+
+export type EnvSourceKind =
+    | 'literal'
+    | 'configMapKey'
+    | 'configMapRef'
+    | 'secretKey'
+    | 'secretRef'
+    | 'fieldRef'
+    | 'resourceFieldRef'
+    | 'unknown';
+
+export type EnvResolveStatus =
+    | 'resolved'
+    | 'missing_resource'
+    | 'missing_key'
+    | 'optional_missing'
+    | 'dynamic'
+    | 'error';
+
+export interface ResolvedEnvEntry {
+    container: string;
+    containerType: 'init' | 'container' | 'ephemeral';
+    name: string;
+    sourceKind: EnvSourceKind;
+    sourceRef: string;
+    value?: string;
+    isSensitive: boolean;
+    optional: boolean;
+    status: EnvResolveStatus;
+    statusDetail?: string;
+    isBinary?: boolean;
+    byteLength?: number;
+}
+
 export type DiagnosticSeverity = 'critical' | 'warning' | 'info' | 'healthy';
 
 export interface DiagnosticFinding {
@@ -235,6 +312,8 @@ export interface RpcRequestMap {
         revB: number;
     };
     'helm.rollback': { release: string; revision: number; namespace: string; context?: string };
+    'secret.inspect': { name: string; namespace?: string; context?: string };
+    'pod.inspectEnv': { name: string; namespace?: string; context?: string };
     'terminal.run': { command: string };
 }
 
@@ -277,6 +356,8 @@ export interface RpcResponseMap {
     'helm.manifest': string;
     'helm.diffRevisions': void;
     'helm.rollback': string;
+    'secret.inspect': SecretInspectionResult;
+    'pod.inspectEnv': ResolvedEnvEntry[];
     'terminal.run': void;
 }
 

@@ -2,6 +2,7 @@
 import { onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import ContainerList from './elementList/ContainerList.vue';
+import PodEnvInspector from './elementList/PodEnvInspector.vue';
 import LogViewer from '../common/LogViewer.vue';
 import DescribeViewer from '../common/DescribeViewer.vue';
 import RunExec from '../common/RunExec.vue';
@@ -57,6 +58,7 @@ const handlePodDelete = () => {
             <TabList>
                 <Tab value="0">Containers</Tab>
                 <Tab value="1">Logs</Tab>
+                <Tab value="env">Env</Tab>
                 <Tab value="2">Describe</Tab>
                 <Tab value="events">Events</Tab>
             </TabList>
@@ -66,6 +68,9 @@ const handlePodDelete = () => {
                 </TabPanel>
                 <TabPanel value="1">
                     <LogViewer resourceType="pod" :resourceName="podName" :allowPrevious="true" />
+                </TabPanel>
+                <TabPanel value="env">
+                    <PodEnvInspector :podName="podName" />
                 </TabPanel>
                 <TabPanel value="2">
                     <DescribeViewer resourceType="pod" :resourceName="podName" />
