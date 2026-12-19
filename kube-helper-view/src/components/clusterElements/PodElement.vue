@@ -6,6 +6,7 @@ import PodEnvInspector from './elementList/PodEnvInspector.vue';
 import LogViewer from '../common/LogViewer.vue';
 import DescribeViewer from '../common/DescribeViewer.vue';
 import RunExec from '../common/RunExec.vue';
+import PodDebugDialog from '../common/PodDebugDialog.vue';
 import PortForward from '../common/PortForward.vue';
 import DeleteResource from '../common/DeleteResource.vue';
 import EditResource from '../common/EditResource.vue';
@@ -49,6 +50,7 @@ const handlePodDelete = () => {
     <div class="pod-over-view" v-if="isPodName">
         <div class="d-flex flex-row-reverse p-2 pod-options">
             <DiagnoseResource resourceType="pod" :resourceName="podName" displayKind="Pod" />
+            <PodDebugDialog :podName="podName" />
             <RunExec :podName="podName" />
             <PortForward :target="podName" />
             <DeleteResource resourceType="pod" :resourceName="podName" @deleted="handlePodDelete" />
