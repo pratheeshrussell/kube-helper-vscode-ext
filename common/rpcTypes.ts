@@ -206,6 +206,7 @@ export interface RpcRequestMap {
         previous?: boolean;
         tailLines?: number;
         allContainers?: boolean;
+        timestamps?: boolean;
     };
     'kube.getClusterStats': { context: string };
     'kube.getNodeMetrics': { context: string };

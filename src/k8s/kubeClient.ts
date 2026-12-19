@@ -88,6 +88,7 @@ export interface GetLogsParams {
     previous?: boolean;
     tailLines?: number;
     allContainers?: boolean;
+    timestamps?: boolean;
 }
 
 export interface PatchResourceParams {

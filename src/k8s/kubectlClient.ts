@@ -180,6 +180,9 @@ export class KubectlClient implements KubeClient {
         if (params.allContainers) {
             args.push('--all-containers=true');
         }
+        if (params.timestamps) {
+            args.push('--timestamps');
+        }
         if (params.tailLines !== undefined) {
             args.push(`--tail=${params.tailLines}`);
         }
