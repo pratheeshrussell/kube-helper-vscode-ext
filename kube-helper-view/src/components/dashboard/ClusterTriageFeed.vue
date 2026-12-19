@@ -1,14 +1,19 @@
 <template>
-    <Card class="mt-3">
+    <div v-if="issues.length === 0" class="triage-all-clear">
+        <i class="pi pi-check-circle triage-empty-icon" />
+        <span>All monitored Nodes, Pods, Workloads, Jobs, and PVCs look healthy.</span>
+    </div>
+
+    <Card v-else>
         <template #title>
             <div class="triage-header">
                 <div class="triage-title-group">
-                    <span>Needs Attention</span>
+                    <span class="triage-title">Needs Attention</span>
                     <Tag v-if="criticalCount > 0" severity="danger" :value="`${criticalCount} Critical`" />
                     <Tag v-if="warningCount > 0" severity="warn" :value="`${warningCount} Warning`" />
-                    <Tag v-if="issues.length === 0" severity="success" value="All Clear" />
                 </div>
                 <Button
+                    v-if="showRefresh"
                     icon="pi pi-refresh"
                     size="small"
                     text
@@ -22,128 +27,121 @@
             </div>
         </template>
         <template #content>
-            <div v-if="issues.length === 0" class="triage-empty">
-                <i class="pi pi-check-circle triage-empty-icon" />
-                <span>All monitored Nodes, Pods, Workloads, Jobs, and PVCs look healthy.</span>
+            <div class="triage-filters">
+                <div class="severity-pills">
+                    <Button
+                        label="All"
+                        size="small"
+                        :severity="severityFilter === 'all' ? 'primary' : 'secondary'"
+                        :outlined="severityFilter !== 'all'"
+                        @click="severityFilter = 'all'"
+                    />
+                    <Button
+                        :label="`Critical (${criticalCount})`"
+                        size="small"
+                        :severity="severityFilter === 'critical' ? 'danger' : 'secondary'"
+                        :outlined="severityFilter !== 'critical'"
+                        @click="severityFilter = 'critical'"
+                    />
+                    <Button
+                        :label="`Warning (${warningCount})`"
+                        size="small"
+                        :severity="severityFilter === 'warning' ? 'warn' : 'secondary'"
+                        :outlined="severityFilter !== 'warning'"
+                        @click="severityFilter = 'warning'"
+                    />
+                </div>
+
+                <div class="filter-inputs">
+                    <Select
+                        v-if="namespaces.length > 1"
+                        v-model="namespaceFilter"
+                        :options="namespaceOptions"
+                        optionLabel="label"
+                        optionValue="value"
+                        placeholder="All namespaces"
+                        size="small"
+                        class="ns-select"
+                    />
+                    <IconField>
+                        <InputIcon class="pi pi-search" />
+                        <InputText
+                            v-model="searchQuery"
+                            placeholder="Filter issues..."
+                            size="small"
+                        />
+                    </IconField>
+                </div>
             </div>
 
-            <template v-else>
-                <div class="triage-filters">
-                    <div class="severity-pills">
-                        <Button
-                            label="All"
-                            size="small"
-                            :severity="severityFilter === 'all' ? 'primary' : 'secondary'"
-                            :outlined="severityFilter !== 'all'"
-                            @click="severityFilter = 'all'"
-                        />
-                        <Button
-                            :label="`Critical (${criticalCount})`"
-                            size="small"
-                            :severity="severityFilter === 'critical' ? 'danger' : 'secondary'"
-                            :outlined="severityFilter !== 'critical'"
-                            @click="severityFilter = 'critical'"
-                        />
-                        <Button
-                            :label="`Warning (${warningCount})`"
-                            size="small"
-                            :severity="severityFilter === 'warning' ? 'warn' : 'secondary'"
-                            :outlined="severityFilter !== 'warning'"
-                            @click="severityFilter = 'warning'"
-                        />
-                    </div>
+            <div v-if="filteredIssues.length === 0" class="triage-no-match">
+                No issues match the current filters.
+            </div>
 
-                    <div class="filter-inputs">
-                        <Select
-                            v-if="namespaces.length > 1"
-                            v-model="namespaceFilter"
-                            :options="namespaceOptions"
-                            optionLabel="label"
-                            optionValue="value"
-                            placeholder="All namespaces"
-                            size="small"
-                            class="ns-select"
-                        />
-                        <IconField>
-                            <InputIcon class="pi pi-search" />
-                            <InputText
-                                v-model="searchQuery"
-                                placeholder="Filter issues..."
-                                size="small"
+            <div v-else class="triage-list">
+                <div
+                    v-for="issue in filteredIssues"
+                    :key="issue.id"
+                    class="triage-row"
+                    :class="`triage-${issue.severity}`"
+                >
+                    <div class="triage-row-main">
+                        <div class="triage-row-top">
+                            <Tag
+                                :value="issue.severity.toUpperCase()"
+                                :severity="issue.severity === 'critical' ? 'danger' : 'warn'"
                             />
-                        </IconField>
-                    </div>
-                </div>
-
-                <div v-if="filteredIssues.length === 0" class="triage-no-match">
-                    No issues match the current filters.
-                </div>
-
-                <div v-else class="triage-list">
-                    <div
-                        v-for="issue in filteredIssues"
-                        :key="issue.id"
-                        class="triage-row"
-                        :class="`triage-${issue.severity}`"
-                    >
-                        <div class="triage-row-main">
-                            <div class="triage-row-top">
-                                <Tag
-                                    :value="issue.severity.toUpperCase()"
-                                    :severity="issue.severity === 'critical' ? 'danger' : 'warn'"
-                                />
-                                <span class="kind-chip">{{ issue.kind }}</span>
-                                <Button
-                                    :label="issue.namespace ? `${issue.namespace}/${issue.name}` : issue.name"
-                                    variant="link"
-                                    size="small"
-                                    class="issue-link"
-                                    @click="openIssue(issue)"
-                                />
-                                <Tag :value="issue.reason" severity="secondary" />
-                                <span v-if="issue.restarts" class="restarts-badge">
-                                    <i class="pi pi-replay" /> {{ issue.restarts }}
-                                </span>
-                            </div>
-                            <div v-if="issue.message" class="triage-message" :title="issue.message">
-                                {{ truncate(issue.message, 160) }}
-                            </div>
-                        </div>
-
-                        <div class="triage-actions">
+                            <span class="kind-chip">{{ issue.kind }}</span>
                             <Button
-                                v-if="supportsLogs(issue)"
-                                icon="pi pi-align-left"
+                                :label="issue.namespace ? `${issue.namespace}/${issue.name}` : issue.name"
+                                variant="link"
                                 size="small"
-                                text
-                                rounded
-                                severity="secondary"
-                                aria-label="View logs"
-                                v-tooltip.top="'Logs'"
-                                @click="openLogs(issue)"
-                            />
-                            <DiagnoseResource
-                                :resourceType="issue.resourceType"
-                                :resourceName="issue.name"
-                                :displayKind="issue.kind"
-                                :namespaced="issue.kind !== 'Node'"
-                                :namespaceOverride="issue.namespace"
-                                :compact="true"
-                            />
-                            <Button
-                                icon="pi pi-arrow-right"
-                                size="small"
-                                text
-                                rounded
-                                severity="secondary"
-                                aria-label="Open resource"
-                                v-tooltip.top="'Open resource'"
+                                class="issue-link"
                                 @click="openIssue(issue)"
                             />
+                            <Tag :value="issue.reason" severity="secondary" />
+                            <span v-if="issue.restarts" class="restarts-badge">
+                                <i class="pi pi-replay" /> {{ issue.restarts }}
+                            </span>
+                        </div>
+                        <div v-if="issue.message" class="triage-message" :title="issue.message">
+                            {{ truncate(issue.message, 160) }}
                         </div>
                     </div>
+
+                    <div class="triage-actions">
+                        <Button
+                            v-if="supportsLogs(issue)"
+                            icon="pi pi-align-left"
+                            size="small"
+                            text
+                            rounded
+                            severity="secondary"
+                            aria-label="View logs"
+                            v-tooltip.top="'Logs'"
+                            @click="openLogs(issue)"
+                        />
+                        <DiagnoseResource
+                            :resourceType="issue.resourceType"
+                            :resourceName="issue.name"
+                            :displayKind="issue.kind"
+                            :namespaced="issue.kind !== 'Node'"
+                            :namespaceOverride="issue.namespace"
+                            :compact="true"
+                        />
+                        <Button
+                            icon="pi pi-arrow-right"
+                            size="small"
+                            text
+                            rounded
+                            severity="secondary"
+                            aria-label="Open resource"
+                            v-tooltip.top="'Open resource'"
+                            @click="openIssue(issue)"
+                        />
+                    </div>
                 </div>
-            </template>
+            </div>
         </template>
     </Card>
 </template>
@@ -170,6 +168,10 @@ const props = defineProps({
     loading: {
         type: Boolean,
         default: false,
+    },
+    showRefresh: {
+        type: Boolean,
+        default: true,
     },
 });
 
@@ -283,17 +285,27 @@ const truncate = (value: string, maxLen: number): string =>
     flex-wrap: wrap;
 }
 
-.triage-empty {
+.triage-title {
+    font-size: 0.95rem;
+    font-weight: 600;
+}
+
+.triage-all-clear {
     display: flex;
     align-items: center;
-    gap: 0.6rem;
+    gap: 0.55rem;
+    padding: 0.6rem 0.9rem;
+    border-radius: 8px;
+    border: 1px solid var(--surface-border);
+    border-left: 3px solid var(--green-500, #22c55e);
+    background-color: var(--surface-card);
     color: var(--text-color-secondary);
-    padding: 0.5rem 0;
+    font-size: 0.86rem;
 }
 
 .triage-empty-icon {
     color: var(--green-500, #22c55e);
-    font-size: 1.2rem;
+    font-size: 1rem;
 }
 
 .triage-filters {

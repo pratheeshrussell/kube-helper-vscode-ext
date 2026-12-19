@@ -1,125 +1,190 @@
 <template>
     <div class="cluster-overview">
-        <Card>
-            <template #title>Cluster Info</template>
-            <template #content>
-                <div class="info-row">
-                    <strong>Context:</strong>
-                    <span>{{ contextName }}</span>
-                </div>
-            </template>
-        </Card>
+        <!-- Compact Header Strip -->
+        <div class="overview-header">
+            <div class="header-left">
+                <span class="health-dot" :class="`health-${overallHealth}`" />
+                <span class="context-title">{{ contextName || 'Cluster' }}</span>
+                <Tag
+                    v-if="criticalIssueCount > 0"
+                    severity="danger"
+                    :value="`${criticalIssueCount} Critical`"
+                />
+                <Tag
+                    v-if="warningIssueCount > 0"
+                    severity="warn"
+                    :value="`${warningIssueCount} Warning`"
+                />
+                <Tag
+                    v-if="criticalIssueCount === 0 && warningIssueCount === 0 && lastUpdatedLabel"
+                    severity="success"
+                    value="Healthy"
+                />
+                <span v-if="lastUpdatedLabel" class="updated-meta">
+                    Updated {{ lastUpdatedLabel }}
+                </span>
+            </div>
 
-        <div v-if="isArgoCDPresent" class="argocd-section">
-            <Button label="ArgoCD Resources" size="small" icon="pi pi-external-link" @click="manageArgoCD" />
+            <div class="header-actions">
+                <Button
+                    v-if="isArgoCDPresent"
+                    label="ArgoCD"
+                    size="small"
+                    severity="secondary"
+                    outlined
+                    icon="pi pi-external-link"
+                    @click="manageArgoCD"
+                />
+                <Button
+                    icon="pi pi-refresh"
+                    label="Refresh"
+                    size="small"
+                    severity="secondary"
+                    outlined
+                    :loading="loadingStats"
+                    @click="refreshAll"
+                />
+                <Button
+                    v-if="!timelineVisible"
+                    icon="pi pi-history"
+                    label="Events"
+                    size="small"
+                    severity="secondary"
+                    outlined
+                    @click="emit('toggle-timeline')"
+                />
+            </div>
         </div>
 
-        <Card>
-            <template #title>Cluster Status</template>
-            <template #content>
-                <div class="stats-list">
-                    <!-- PODS -->
-                    <div class="stat-item clickable" @click="emit('navigate', 'pods')">
-                        <div class="stat-left">
-                            <i class="pi pi-box stat-icon"></i>
-                            <span class="stat-label">Pods</span>
-                        </div>
-                        <div class="stat-right">
-                            <div class="stat-main-value">{{ stats.pods.running }} / {{ stats.pods.total }}</div>
-                            <div class="stat-sub-texts" v-if="stats.pods.failed > 0 || stats.pods.pending > 0">
-                                <span class="text-danger" v-if="stats.pods.failed > 0">{{ stats.pods.failed }} Failed</span>
-                                <span class="text-warn" v-if="stats.pods.pending > 0">{{ stats.pods.pending }} Pending</span>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- NODES -->
-                    <div class="stat-item clickable" @click="emit('navigate', 'nodes')">
-                        <div class="stat-left">
-                            <i class="pi pi-server stat-icon"></i>
-                            <span class="stat-label">Nodes</span>
-                        </div>
-                        <div class="stat-right">
-                            <div class="stat-main-value">{{ stats.nodes.ready }} / {{ stats.nodes.total }}</div>
-                            <div class="stat-sub-texts" v-if="stats.nodes.notReady > 0">
-                                <span class="text-danger">{{ stats.nodes.notReady }} Not Ready</span>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- DEPLOYMENTS -->
-                    <div class="stat-item">
-                        <div class="stat-left">
-                            <i class="pi pi-sitemap stat-icon"></i>
-                            <span class="stat-label">Deployments</span>
-                        </div>
-                        <div class="stat-right">
-                            <div class="stat-main-value">{{ stats.deployments.ready }} / {{ stats.deployments.total }}</div>
-                            <div class="stat-sub-texts" v-if="stats.deployments.failed > 0">
-                                <span class="text-danger">{{ stats.deployments.failed }} Not Ready</span>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- SERVICES -->
-                    <div class="stat-item">
-                        <div class="stat-left">
-                            <i class="pi pi-circle stat-icon"></i>
-                            <span class="stat-label">Services</span>
-                        </div>
-                        <div class="stat-right">
-                            <div class="stat-main-value">{{ stats.services.total }}</div>
-                        </div>
-                    </div>
+        <!-- 4-Column KPI Grid -->
+        <div class="kpi-grid">
+            <div class="kpi-tile clickable" @click="emit('navigate', 'pods')">
+                <div class="kpi-icon-wrap">
+                    <i class="pi pi-box kpi-icon" />
                 </div>
-            </template>
-        </Card>
+                <div class="kpi-body">
+                    <div class="kpi-label">Pods</div>
+                    <div class="kpi-value">
+                        {{ stats.pods.running }}<span class="kpi-total"> / {{ stats.pods.total }}</span>
+                    </div>
+                    <div class="kpi-meta" v-if="stats.pods.failed > 0 || stats.pods.pending > 0">
+                        <span class="text-danger" v-if="stats.pods.failed > 0">{{ stats.pods.failed }} failed</span>
+                        <span class="text-warn" v-if="stats.pods.pending > 0">{{ stats.pods.pending }} pending</span>
+                    </div>
+                    <div class="kpi-meta text-muted" v-else>running</div>
+                </div>
+            </div>
 
+            <div class="kpi-tile clickable" @click="emit('navigate', 'nodes')">
+                <div class="kpi-icon-wrap">
+                    <i class="pi pi-server kpi-icon" />
+                </div>
+                <div class="kpi-body">
+                    <div class="kpi-label">Nodes</div>
+                    <div class="kpi-value">
+                        {{ stats.nodes.ready }}<span class="kpi-total"> / {{ stats.nodes.total }}</span>
+                    </div>
+                    <div class="kpi-meta text-danger" v-if="stats.nodes.notReady > 0">
+                        {{ stats.nodes.notReady }} not ready
+                    </div>
+                    <div class="kpi-meta text-muted" v-else>ready</div>
+                </div>
+            </div>
+
+            <div class="kpi-tile">
+                <div class="kpi-icon-wrap">
+                    <i class="pi pi-sitemap kpi-icon" />
+                </div>
+                <div class="kpi-body">
+                    <div class="kpi-label">Deployments</div>
+                    <div class="kpi-value">
+                        {{ stats.deployments.ready }}<span class="kpi-total"> / {{ stats.deployments.total }}</span>
+                    </div>
+                    <div class="kpi-meta text-warn" v-if="stats.deployments.failed > 0">
+                        {{ stats.deployments.failed }} degraded
+                    </div>
+                    <div class="kpi-meta text-muted" v-else>ready</div>
+                </div>
+            </div>
+
+            <div class="kpi-tile">
+                <div class="kpi-icon-wrap">
+                    <i class="pi pi-circle kpi-icon" />
+                </div>
+                <div class="kpi-body">
+                    <div class="kpi-label">Services</div>
+                    <div class="kpi-value">{{ stats.services.total }}</div>
+                    <div class="kpi-meta text-muted">active</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Triage-First Above the Fold -->
         <ClusterTriageFeed
             :issues="stats.issues"
             :loading="loadingStats"
+            :showRefresh="false"
             @refresh="refreshAll"
         />
 
-        <Card class="mt-3">
-            <template #title>Resource Usage (metrics-server)</template>
-            <template #content>
-                <div v-if="metricsUnavailable" class="text-muted metrics-note">
-                    Metrics unavailable (ensure <code>metrics-server</code> is installed in this cluster).
-                </div>
-                <div v-else>
-                    <div v-if="nodeMetrics.length > 0" class="mb-3">
-                        <div class="fw-semibold mb-2">Nodes</div>
-                        <div v-for="node in nodeMetrics" :key="node.name" class="node-metric-item mb-2 p-2">
-                            <div class="d-flex justify-content-between mb-1">
+        <!-- Resource Usage (Compact Banner or 2-Column Grid) -->
+        <div v-if="metricsUnavailable" class="metrics-banner">
+            <i class="pi pi-chart-bar" />
+            <span>Live CPU/Memory metrics unavailable — install <code>metrics-server</code> to enable node &amp; pod usage.</span>
+        </div>
+        <div v-else-if="nodeMetrics.length > 0 || topPods.length > 0" class="metrics-grid">
+            <Card v-if="nodeMetrics.length > 0">
+                <template #title>
+                    <span class="section-card-title">Node Usage</span>
+                </template>
+                <template #content>
+                    <div class="node-metrics-list">
+                        <div v-for="node in nodeMetrics" :key="node.name" class="node-metric-item">
+                            <div class="node-metric-header">
                                 <strong>{{ node.name }}</strong>
-                                <span class="text-muted">{{ node.cpu }} ({{ node.cpuPercent }}%) · {{ node.memory }} ({{ node.memoryPercent }}%)</span>
+                                <span class="node-metric-values">
+                                    {{ node.cpu }} ({{ node.cpuPercent }}%) · {{ node.memory }} ({{ node.memoryPercent }}%)
+                                </span>
                             </div>
                             <div class="metric-bars">
                                 <div class="metric-bar-row">
                                     <span class="metric-label">CPU</span>
-                                    <ProgressBar :value="node.cpuPercent" :showValue="false" style="height: 8px; flex: 1;" />
+                                    <ProgressBar
+                                        :value="node.cpuPercent"
+                                        :showValue="false"
+                                        class="metric-bar"
+                                        :class="barLevelClass(node.cpuPercent)"
+                                    />
                                 </div>
                                 <div class="metric-bar-row">
                                     <span class="metric-label">Mem</span>
-                                    <ProgressBar :value="node.memoryPercent" :showValue="false" style="height: 8px; flex: 1;" />
+                                    <ProgressBar
+                                        :value="node.memoryPercent"
+                                        :showValue="false"
+                                        class="metric-bar"
+                                        :class="barLevelClass(node.memoryPercent)"
+                                    />
                                 </div>
                             </div>
                         </div>
                     </div>
+                </template>
+            </Card>
 
-                    <div v-if="topPods.length > 0">
-                        <div class="fw-semibold mb-2">Top Pods (by CPU)</div>
-                        <DataTable :value="topPods" size="small" dataKey="name">
-                            <Column field="namespace" header="Namespace" />
-                            <Column field="name" header="Pod" />
-                            <Column field="cpu" header="CPU" />
-                            <Column field="memory" header="Memory" />
-                        </DataTable>
-                    </div>
-                </div>
-            </template>
-        </Card>
+            <Card v-if="topPods.length > 0">
+                <template #title>
+                    <span class="section-card-title">Top Pods (CPU)</span>
+                </template>
+                <template #content>
+                    <DataTable :value="topPods" size="small" dataKey="name">
+                        <Column field="namespace" header="Namespace" />
+                        <Column field="name" header="Pod" />
+                        <Column field="cpu" header="CPU" />
+                        <Column field="memory" header="Memory" />
+                    </DataTable>
+                </template>
+            </Card>
+        </div>
     </div>
 </template>
 
@@ -129,19 +194,29 @@ import { globalStore } from '../../store/store';
 import Card from 'primevue/card';
 import Button from 'primevue/button';
 import ProgressBar from 'primevue/progressbar';
+import Tag from 'primevue/tag';
 import type { ClusterStats } from '@src/types/stats.type';
 import type { NodeMetricItem, PodMetricItem } from '@common/rpcTypes';
 import { useRouter } from 'vue-router';
 import { rpcCall } from '@src/services/rpcClient';
 import ClusterTriageFeed from './ClusterTriageFeed.vue';
 
+defineProps({
+    timelineVisible: {
+        type: Boolean,
+        default: true,
+    },
+});
+
 const emit = defineEmits<{
     (e: 'navigate', view: string): void;
+    (e: 'toggle-timeline'): void;
 }>();
 
 const contextName = ref('');
 const namespace = ref<string | null>(null);
 const loadingStats = ref(false);
+const lastUpdatedLabel = ref('');
 let pollingInterval: ReturnType<typeof setInterval> | null = null;
 
 const getCurrentContext = () => globalStore.context || '';
@@ -165,11 +240,34 @@ const nodeMetrics = ref<NodeMetricItem[]>([]);
 const podMetrics = ref<PodMetricItem[]>([]);
 const metricsUnavailable = ref(false);
 
+const criticalIssueCount = computed(
+    () => stats.value.issues.filter((i) => i.severity === 'critical').length
+);
+const warningIssueCount = computed(
+    () => stats.value.issues.filter((i) => i.severity === 'warning').length
+);
+const overallHealth = computed(() => {
+    if (criticalIssueCount.value > 0) return 'critical';
+    if (warningIssueCount.value > 0) return 'warning';
+    return 'healthy';
+});
+
 const topPods = computed(() =>
     [...podMetrics.value]
         .sort((a, b) => b.cpuMillicores - a.cpuMillicores)
         .slice(0, 5)
 );
+
+const barLevelClass = (pct: number) => {
+    if (pct >= 85) return 'bar-critical';
+    if (pct >= 70) return 'bar-warning';
+    return 'bar-normal';
+};
+
+const formatUpdatedTime = () => {
+    const now = new Date();
+    return now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+};
 
 const fetchStats = async () => {
     loadingStats.value = true;
@@ -181,6 +279,7 @@ const fetchStats = async () => {
             ...res,
             issues: Array.isArray(res?.issues) ? res.issues : [],
         };
+        lastUpdatedLabel.value = formatUpdatedTime();
     } catch (err) {
         console.error('Failed to fetch cluster stats:', err);
     } finally {
@@ -239,95 +338,194 @@ onUnmounted(() => {
 
 <style scoped>
 .cluster-overview {
-    padding: 1rem;
-    height: 100%;
-    overflow-y: auto;
-}
-
-.argocd-section {
-    margin-bottom: 10px;
-    display: flex;
-    justify-content: end;
-    align-items: flex-end;
-}
-
-.info-row {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    padding: 0.5rem 0;
-}
-
-.stats-list {
     display: flex;
     flex-direction: column;
-    gap: 0.75rem;
+    gap: 0.85rem;
+    padding: 0.85rem 1rem 1.25rem;
 }
 
-.stat-item {
-    padding: 0.75rem 1.25rem;
-    background-color: var(--surface-card);
+.overview-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.65rem;
+    padding-bottom: 0.6rem;
+    border-bottom: 1px solid var(--surface-border);
+}
+
+.header-left {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    min-width: 0;
+}
+
+.health-dot {
+    width: 0.6rem;
+    height: 0.6rem;
+    border-radius: 999px;
+    flex-shrink: 0;
+}
+
+.health-dot.health-healthy {
+    background-color: var(--green-500, #22c55e);
+}
+
+.health-dot.health-warning {
+    background-color: var(--orange-500, #f59e0b);
+}
+
+.health-dot.health-critical {
+    background-color: var(--red-500, #ef4444);
+}
+
+.context-title {
+    font-size: 1rem;
+    font-weight: 700;
+    word-break: break-word;
+}
+
+.updated-meta {
+    font-size: 0.78rem;
+    color: var(--text-color-secondary);
+}
+
+.header-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    flex-wrap: wrap;
+}
+
+.kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 0.65rem;
+}
+
+.kpi-tile {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.75rem 0.9rem;
+    border-radius: 8px;
     border: 1px solid var(--surface-border);
+    background-color: var(--surface-card);
+}
+
+.kpi-tile.clickable {
+    cursor: pointer;
+    transition: border-color 0.15s ease, transform 0.12s ease;
+}
+
+.kpi-tile.clickable:hover {
+    border-color: var(--primary-color);
+    transform: translateY(-1px);
+}
+
+.kpi-icon-wrap {
+    width: 2.25rem;
+    height: 2.25rem;
     border-radius: 8px;
     display: flex;
-    flex-direction: row;
     align-items: center;
-    justify-content: space-between;
+    justify-content: center;
+    background-color: rgba(255, 255, 255, 0.05);
+    flex-shrink: 0;
 }
 
-.stat-item.clickable {
-    cursor: pointer;
-    transition: border-color 0.15s ease;
-}
-
-.stat-item.clickable:hover {
-    border-color: var(--primary-color);
-}
-
-.stat-left {
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-}
-
-.stat-right {
-    display: flex;
-    align-items: center;
-    gap: 1rem;
-}
-
-.stat-main-value {
-    font-weight: bold;
+.kpi-icon {
     font-size: 1.1rem;
-}
-
-.stat-sub-texts {
-    display: flex;
-    gap: 0.5rem;
-    font-size: 0.8rem;
-}
-
-.stat-icon {
-    font-size: 1.25rem;
     color: var(--primary-color);
 }
 
-.stat-label {
+.kpi-body {
+    min-width: 0;
+}
+
+.kpi-label {
+    font-size: 0.72rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-color-secondary);
+}
+
+.kpi-value {
+    font-size: 1.25rem;
+    font-weight: 700;
+    line-height: 1.25;
+}
+
+.kpi-total {
+    font-size: 0.9rem;
+    font-weight: 500;
+    color: var(--text-color-secondary);
+}
+
+.kpi-meta {
+    display: flex;
+    gap: 0.45rem;
+    font-size: 0.76rem;
+    margin-top: 0.1rem;
+}
+
+.metrics-banner {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.55rem 0.85rem;
+    border-radius: 8px;
+    border: 1px solid var(--surface-border);
+    background-color: var(--surface-card);
+    color: var(--text-color-secondary);
+    font-size: 0.83rem;
+}
+
+.metrics-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 0.75rem;
+}
+
+.section-card-title {
     font-size: 0.95rem;
     font-weight: 600;
-    color: var(--text-color-secondary);
-    text-transform: uppercase;
+}
+
+.node-metrics-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
 }
 
 .node-metric-item {
+    padding: 0.55rem 0.65rem;
     border: 1px solid var(--surface-border);
     border-radius: 6px;
+}
+
+.node-metric-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    margin-bottom: 0.4rem;
+    font-size: 0.85rem;
+}
+
+.node-metric-values {
+    font-size: 0.76rem;
+    color: var(--text-color-secondary);
 }
 
 .metric-bars {
     display: flex;
     flex-direction: column;
-    gap: 0.35rem;
+    gap: 0.3rem;
 }
 
 .metric-bar-row {
@@ -337,24 +535,33 @@ onUnmounted(() => {
 }
 
 .metric-label {
-    width: 2.5rem;
-    font-size: 0.8rem;
+    width: 2.3rem;
+    font-size: 0.74rem;
     color: var(--text-color-secondary);
 }
 
-.metrics-note {
-    font-size: 0.9rem;
+.metric-bar {
+    height: 7px;
+    flex: 1;
+}
+
+.metric-bar.bar-warning :deep(.p-progressbar-value) {
+    background-color: var(--orange-500, #f59e0b);
+}
+
+.metric-bar.bar-critical :deep(.p-progressbar-value) {
+    background-color: var(--red-500, #ef4444);
+}
+
+.text-muted {
+    color: var(--text-color-secondary);
 }
 
 .text-danger {
-    color: var(--red-500);
+    color: var(--red-500, #ef4444);
 }
 
 .text-warn {
-    color: var(--orange-500);
-}
-
-.text-success {
-    color: var(--green-500);
+    color: var(--orange-500, #f59e0b);
 }
 </style>
