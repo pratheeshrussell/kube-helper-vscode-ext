@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import ContainerList from './elementList/ContainerList.vue';
 import LogViewer from '../common/LogViewer.vue';
@@ -15,8 +15,17 @@ const route = useRoute();
 const router = useRouter();
 
 const podName = ref('');
-const value = ref('0');
+const value = ref(typeof route.query.tab === 'string' && route.query.tab ? route.query.tab : '0');
 const isPodName = ref(false);
+
+watch(
+    () => route.query.tab,
+    (tab) => {
+        if (typeof tab === 'string' && tab) {
+            value.value = tab;
+        }
+    }
+);
 
 onMounted(() => {
     const name = route.params.podname;

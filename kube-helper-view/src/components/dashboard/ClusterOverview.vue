@@ -19,7 +19,7 @@
             <template #content>
                 <div class="stats-list">
                     <!-- PODS -->
-                    <div class="stat-item">
+                    <div class="stat-item clickable" @click="emit('navigate', 'pods')">
                         <div class="stat-left">
                             <i class="pi pi-box stat-icon"></i>
                             <span class="stat-label">Pods</span>
@@ -34,7 +34,7 @@
                     </div>
 
                     <!-- NODES -->
-                    <div class="stat-item">
+                    <div class="stat-item clickable" @click="emit('navigate', 'nodes')">
                         <div class="stat-left">
                             <i class="pi pi-server stat-icon"></i>
                             <span class="stat-label">Nodes</span>
@@ -74,6 +74,12 @@
                 </div>
             </template>
         </Card>
+
+        <ClusterTriageFeed
+            :issues="stats.issues"
+            :loading="loadingStats"
+            @refresh="refreshAll"
+        />
 
         <Card class="mt-3">
             <template #title>Resource Usage (metrics-server)</template>
@@ -123,13 +129,19 @@ import { globalStore } from '../../store/store';
 import Card from 'primevue/card';
 import Button from 'primevue/button';
 import ProgressBar from 'primevue/progressbar';
-import type { DeployStats, NodeStats, PodStats, ServiceStats } from '@src/types/stats.type';
+import type { ClusterStats } from '@src/types/stats.type';
 import type { NodeMetricItem, PodMetricItem } from '@common/rpcTypes';
 import { useRouter } from 'vue-router';
 import { rpcCall } from '@src/services/rpcClient';
+import ClusterTriageFeed from './ClusterTriageFeed.vue';
+
+const emit = defineEmits<{
+    (e: 'navigate', view: string): void;
+}>();
 
 const contextName = ref('');
 const namespace = ref<string | null>(null);
+const loadingStats = ref(false);
 let pollingInterval: ReturnType<typeof setInterval> | null = null;
 
 const getCurrentContext = () => globalStore.context || '';
@@ -141,16 +153,12 @@ const manageArgoCD = () => {
     router.push({ name: 'argocdoverview' });
 };
 
-const stats = ref<{
-    pods: PodStats;
-    nodes: NodeStats;
-    deployments: DeployStats;
-    services: ServiceStats;
-}>({
+const stats = ref<ClusterStats>({
     pods: { total: 0, running: 0, failed: 0, pending: 0, data: { failed: [], pending: [] } },
     nodes: { total: 0, ready: 0, notReady: 0 },
     deployments: { total: 0, ready: 0, failed: 0 },
-    services: { total: 0 }
+    services: { total: 0 },
+    issues: [],
 });
 
 const nodeMetrics = ref<NodeMetricItem[]>([]);
@@ -164,11 +172,25 @@ const topPods = computed(() =>
 );
 
 const fetchStats = async () => {
+    loadingStats.value = true;
     try {
-        stats.value = await rpcCall('kube.getClusterStats', { context: getCurrentContext() });
+        const res = (await rpcCall('kube.getClusterStats', {
+            context: getCurrentContext(),
+        })) as ClusterStats;
+        stats.value = {
+            ...res,
+            issues: Array.isArray(res?.issues) ? res.issues : [],
+        };
     } catch (err) {
         console.error('Failed to fetch cluster stats:', err);
+    } finally {
+        loadingStats.value = false;
     }
+};
+
+const refreshAll = () => {
+    void fetchStats();
+    void fetchMetrics();
 };
 
 const fetchMetrics = async () => {
@@ -251,6 +273,15 @@ onUnmounted(() => {
     flex-direction: row;
     align-items: center;
     justify-content: space-between;
+}
+
+.stat-item.clickable {
+    cursor: pointer;
+    transition: border-color 0.15s ease;
+}
+
+.stat-item.clickable:hover {
+    border-color: var(--primary-color);
 }
 
 .stat-left {

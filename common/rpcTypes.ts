@@ -45,6 +45,27 @@ export interface HelmRevision {
     description?: string;
 }
 
+export type ClusterIssueSeverity = 'critical' | 'warning';
+
+export interface ClusterIssue {
+    id: string;
+    kind:
+        | 'Pod'
+        | 'Node'
+        | 'Deployment'
+        | 'StatefulSet'
+        | 'DaemonSet'
+        | 'Job'
+        | 'PersistentVolumeClaim';
+    resourceType: string;
+    name: string;
+    namespace?: string;
+    severity: ClusterIssueSeverity;
+    reason: string;
+    message: string;
+    restarts?: number;
+}
+
 export type DiagnosticSeverity = 'critical' | 'warning' | 'info' | 'healthy';
 
 export interface DiagnosticFinding {

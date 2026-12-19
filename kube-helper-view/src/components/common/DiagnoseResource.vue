@@ -1,10 +1,14 @@
 <template>
     <Button
-        label="Diagnose"
+        :label="compact ? undefined : 'Diagnose'"
         icon="pi pi-wrench"
         severity="info"
         size="small"
-        class="mx-2"
+        :text="compact"
+        :rounded="compact"
+        :class="compact ? '' : 'mx-2'"
+        aria-label="Diagnose resource"
+        v-tooltip.top="compact ? 'Diagnose' : undefined"
         :loading="diagnosing"
         @click="runDiagnose"
     />
@@ -159,6 +163,14 @@ const props = defineProps({
         type: Boolean,
         default: true,
     },
+    namespaceOverride: {
+        type: String,
+        default: undefined,
+    },
+    compact: {
+        type: Boolean,
+        default: false,
+    },
 });
 
 const toast = useToast();
@@ -181,7 +193,12 @@ const tagSeverity = (severity: DiagnosticSeverity) => {
     }
 };
 
-const getNamespace = () => (props.namespaced ? (globalStore.namespace ?? undefined) : undefined);
+const getNamespace = () => {
+    if (props.namespaceOverride !== undefined) {
+        return props.namespaceOverride;
+    }
+    return props.namespaced ? (globalStore.namespace ?? undefined) : undefined;
+};
 
 const runDiagnose = async () => {
     diagnosing.value = true;

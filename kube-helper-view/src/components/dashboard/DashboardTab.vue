@@ -11,14 +11,15 @@
 </template>
 
 <script setup lang="ts">
+import { useRouter } from 'vue-router';
 import ClusterOverview from './ClusterOverview.vue';
 import TimelineView from '../timeline/TimelineView.vue';
 import Divider from 'primevue/divider';
 
+const router = useRouter();
+
 const handleNavigation = (view: string) => {
-    // TODO: Implement navigation to other tabs
-    console.log('Navigate to view:', view);
-    // This could switch to the appropriate tab in ClusterWideElements
+    router.push({ name: 'clusteroverview', query: { tab: view } });
 };
 </script>
 
