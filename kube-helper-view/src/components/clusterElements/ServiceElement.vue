@@ -4,6 +4,7 @@ import { useRoute } from 'vue-router';
 import DescribeViewer from '../common/DescribeViewer.vue';
 import PortForward from '../common/PortForward.vue';
 import EditResource from '../common/EditResource.vue';
+import DiagnoseResource from '../common/DiagnoseResource.vue';
 
 const route = useRoute();
 
@@ -28,6 +29,7 @@ onMounted(() => {
     </div>
     <div class="svc-over-view" v-if="isSvcName">
         <div class="d-flex flex-row-reverse p-2 svc-options">
+            <DiagnoseResource resourceType="service" :resourceName="svcName" displayKind="Service" />
             <PortForward :target="`svc/${svcName}`" />
             <EditResource resourceType="service" :resourceName="svcName" buttonText="Edit Service" />
         </div>

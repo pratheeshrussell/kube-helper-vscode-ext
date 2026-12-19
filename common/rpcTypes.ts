@@ -45,6 +45,31 @@ export interface HelmRevision {
     description?: string;
 }
 
+export type DiagnosticSeverity = 'critical' | 'warning' | 'info' | 'healthy';
+
+export interface DiagnosticFinding {
+    code: string;
+    severity: DiagnosticSeverity;
+    title: string;
+    summary: string;
+    evidence: string[];
+    suggestions: string[];
+    suggestedCommands?: string[];
+}
+
+export interface DiagnosticReport {
+    kind: string;
+    name: string;
+    namespace?: string;
+    context?: string;
+    generatedAt: string;
+    overallSeverity: DiagnosticSeverity;
+    headline: string;
+    findings: DiagnosticFinding[];
+    redactionCount: number;
+    chatPrompt: string;
+}
+
 export interface RpcRequestMap {
     'kube.getConfig': void;
     'kube.setDefaultContext': { contextName: string };
@@ -142,6 +167,11 @@ export interface RpcRequestMap {
         displayKind?: string;
         namespace?: string;
         context?: string;
+        openReport?: boolean;
+    };
+    'ui.handoverToChat': {
+        prompt: string;
+        resourceLabel?: string;
     };
     'kube.canI': {
         verb: string;
@@ -211,7 +241,8 @@ export interface RpcResponseMap {
     'ui.showClusterDetails': void;
     'ui.openResourceEditor': void;
     'ui.openDiff': void;
-    'ui.diagnoseResource': void;
+    'ui.diagnoseResource': DiagnosticReport;
+    'ui.handoverToChat': { method: 'chat' | 'clipboard' };
     'kube.canI': boolean;
     'portForward.start': PortForwardInfo;
     'portForward.stop': void;

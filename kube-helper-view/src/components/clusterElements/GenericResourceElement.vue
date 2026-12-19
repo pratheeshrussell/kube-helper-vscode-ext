@@ -4,14 +4,11 @@
     </div>
     <div class="generic-resource-view" v-else>
         <div class="d-flex flex-row-reverse p-2 resource-options">
-            <Button
-                label="Diagnose"
-                icon="pi pi-wrench"
-                severity="info"
-                size="small"
-                class="mx-2"
-                :loading="diagnosing"
-                @click="diagnoseResource"
+            <DiagnoseResource
+                :resourceType="resourceType"
+                :resourceName="resourceName"
+                :displayKind="displayKind"
+                :namespaced="isNamespaced"
             />
             <EditResource
                 :resourceType="resourceType"
@@ -64,15 +61,11 @@ import LogViewer from '../common/LogViewer.vue';
 import EventList from '../common/EventList.vue';
 import EditResource from '../common/EditResource.vue';
 import DeleteResource from '../common/DeleteResource.vue';
-import { rpcCall } from '@src/services/rpcClient';
-import { globalStore } from '@src/store/store';
-import { useToast } from 'primevue/usetoast';
+import DiagnoseResource from '../common/DiagnoseResource.vue';
 
 const route = useRoute();
 const router = useRouter();
-const toast = useToast();
 const activeTab = ref('describe');
-const diagnosing = ref(false);
 
 const KIND_MAP: Record<string, string> = {
     statefulsets: 'StatefulSet',
@@ -113,28 +106,6 @@ const supportsLogs = computed(() => {
     const lower = resourceType.value.toLowerCase();
     return ['statefulset', 'statefulsets', 'daemonset', 'daemonsets', 'job', 'jobs'].includes(lower);
 });
-
-const diagnoseResource = async () => {
-    diagnosing.value = true;
-    try {
-        await rpcCall('ui.diagnoseResource', {
-            resourceType: resourceType.value,
-            name: resourceName.value,
-            displayKind: displayKind.value,
-            namespace: isNamespaced.value ? (globalStore.namespace ?? undefined) : undefined,
-            context: globalStore.context ?? undefined,
-        });
-    } catch (err) {
-        toast.add({
-            severity: 'error',
-            summary: 'Diagnose failed',
-            detail: err instanceof Error ? err.message : String(err),
-            life: 4000,
-        });
-    } finally {
-        diagnosing.value = false;
-    }
-};
 </script>
 
 <style scoped>

@@ -9,14 +9,10 @@ import PortForward from '../common/PortForward.vue';
 import DeleteResource from '../common/DeleteResource.vue';
 import EditResource from '../common/EditResource.vue';
 import EventList from '../common/EventList.vue';
-import { rpcCall } from '@src/services/rpcClient';
-import { globalStore } from '@src/store/store';
-import { useToast } from 'primevue/usetoast';
+import DiagnoseResource from '../common/DiagnoseResource.vue';
 
 const route = useRoute();
 const router = useRouter();
-const toast = useToast();
-const diagnosing = ref(false);
 
 const podName = ref('');
 const value = ref('0');
@@ -34,28 +30,6 @@ onMounted(() => {
 const handlePodDelete = () => {
     router.back();
 };
-
-const diagnosePod = async () => {
-    diagnosing.value = true;
-    try {
-        await rpcCall('ui.diagnoseResource', {
-            resourceType: 'pod',
-            name: podName.value,
-            displayKind: 'Pod',
-            namespace: globalStore.namespace ?? undefined,
-            context: globalStore.context ?? undefined,
-        });
-    } catch (err) {
-        toast.add({
-            severity: 'error',
-            summary: 'Diagnose failed',
-            detail: err instanceof Error ? err.message : String(err),
-            life: 4000,
-        });
-    } finally {
-        diagnosing.value = false;
-    }
-};
 </script>
 
 <template>
@@ -64,15 +38,7 @@ const diagnosePod = async () => {
     </div>
     <div class="pod-over-view" v-if="isPodName">
         <div class="d-flex flex-row-reverse p-2 pod-options">
-            <Button
-                label="Diagnose"
-                icon="pi pi-wrench"
-                severity="info"
-                size="small"
-                class="mx-2"
-                :loading="diagnosing"
-                @click="diagnosePod"
-            />
+            <DiagnoseResource resourceType="pod" :resourceName="podName" displayKind="Pod" />
             <RunExec :podName="podName" />
             <PortForward :target="podName" />
             <DeleteResource resourceType="pod" :resourceName="podName" @deleted="handlePodDelete" />
