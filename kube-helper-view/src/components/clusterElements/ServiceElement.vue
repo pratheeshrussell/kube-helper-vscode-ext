@@ -5,6 +5,7 @@ import DescribeViewer from '../common/DescribeViewer.vue';
 import PortForward from '../common/PortForward.vue';
 import EditResource from '../common/EditResource.vue';
 import DiagnoseResource from '../common/DiagnoseResource.vue';
+import ConnectivityDebugger from '../common/ConnectivityDebugger.vue';
 
 const route = useRoute();
 
@@ -36,13 +37,15 @@ onMounted(() => {
         <Tabs v-model:value="value" scrollable>
             <TabList>
                 <Tab value="0">Describe</Tab>
-                
+                <Tab value="connectivity">Connectivity</Tab>
             </TabList>
             <TabPanels>
                 <TabPanel value="0">
                     <DescribeViewer resourceType="svc" :resourceName="svcName" />
                 </TabPanel>
-                
+                <TabPanel value="connectivity">
+                    <ConnectivityDebugger targetKind="Service" :resourceName="svcName" />
+                </TabPanel>
             </TabPanels>
         </Tabs>
     </div>

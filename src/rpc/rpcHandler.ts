@@ -20,6 +20,11 @@ import { analyzeResource } from '../diagnostics/rootCauseAnalyzer';
 import { handoverPromptToChat } from '../diagnostics/chatHandover';
 import { inspectSecretObject } from '../support/secretInspector';
 import { collectReferencedEnvSources, resolvePodEnvEntries } from '../support/envResolver';
+import {
+    analyzeIngressConnectivity,
+    analyzeServiceConnectivity,
+    parseExternalNameTarget,
+} from '../diagnostics/connectivityChecker';
 
 export interface RpcHandlerDeps {
     kubeClient: KubeClient;
@@ -568,6 +573,258 @@ export async function handleRpcMessage(
                     secrets: secretErrors,
                 });
                 sendSuccess(webview, id, entries);
+                break;
+            }
+            case 'connectivity.check': {
+                const p = params as RpcRequestMap['connectivity.check'];
+                const targetNs = p.namespace || 'default';
+                const sourceNs = p.sourceNamespace || targetNs;
+
+                const sourceNsRes = await deps.kubeClient.getResource<any>({
+                    resourceType: 'namespace',
+                    name: sourceNs,
+                    context: p.context,
+                    output: 'json',
+                });
+                const sourceNamespaceLabels: Record<string, string> | undefined =
+                    sourceNsRes.ok && sourceNsRes.data?.metadata?.labels
+                        ? sourceNsRes.data.metadata.labels
+                        : undefined;
+
+                if (p.targetKind === 'Service') {
+                    const [svcRes, ingRes, podsRes, epRes, npRes] = await Promise.all([
+                        deps.kubeClient.getResource<any>({
+                            resourceType: 'service',
+                            name: p.name,
+                            namespace: targetNs,
+                            context: p.context,
+                            output: 'json',
+                        }),
+                        deps.kubeClient.listResources<{ items?: any[] }>({
+                            resourceType: 'ingresses',
+                            namespace: targetNs,
+                            context: p.context,
+                        }),
+                        deps.kubeClient.listResources<{ items?: any[] }>({
+                            resourceType: 'pods',
+                            namespace: targetNs,
+                            context: p.context,
+                        }),
+                        deps.kubeClient.getResource<any>({
+                            resourceType: 'endpoints',
+                            name: p.name,
+                            namespace: targetNs,
+                            context: p.context,
+                            output: 'json',
+                        }),
+                        deps.kubeClient.listResources<{ items?: any[] }>({
+                            resourceType: 'networkpolicies',
+                            namespace: targetNs,
+                            context: p.context,
+                        }),
+                    ]);
+
+                    if (!svcRes.ok || !svcRes.data) {
+                        sendError(webview, id, svcRes.error || `Failed to load Service/${p.name}`);
+                        break;
+                    }
+
+                    const ingresses = ingRes.ok ? ingRes.data?.items || [] : [];
+                    const matchingIngresses = ingresses.filter((ing) =>
+                        (Array.isArray(ing?.spec?.rules) ? ing.spec.rules : []).some((rule: any) =>
+                            (Array.isArray(rule?.http?.paths) ? rule.http.paths : []).some(
+                                (pathObj: any) => pathObj?.backend?.service?.name === p.name
+                            )
+                        )
+                    );
+
+                    const tlsSecretNames = Array.from(
+                        new Set(
+                            matchingIngresses.flatMap((ing) =>
+                                (Array.isArray(ing?.spec?.tls) ? ing.spec.tls : [])
+                                    .map((t: any) => t?.secretName)
+                                    .filter((n: unknown): n is string => typeof n === 'string' && n.length > 0)
+                            )
+                        )
+                    );
+
+                    const secretsByName = new Map<string, any>();
+                    await Promise.all(
+                        tlsSecretNames.map(async (secretName) => {
+                            const sRes = await deps.kubeClient.getResource<any>({
+                                resourceType: 'secret',
+                                name: secretName,
+                                namespace: targetNs,
+                                context: p.context,
+                                output: 'json',
+                            });
+                            if (sRes.ok && sRes.data) {
+                                secretsByName.set(secretName, sRes.data);
+                            }
+                        })
+                    );
+
+                    let externalTarget:
+                        | {
+                              serviceName: string;
+                              namespace: string;
+                              service?: any;
+                              pods: any[];
+                              endpoints?: any;
+                              networkPolicies: any[];
+                          }
+                        | undefined;
+
+                    if (svcRes.data?.spec?.type === 'ExternalName') {
+                        const parsed = parseExternalNameTarget(svcRes.data?.spec?.externalName);
+                        if (parsed) {
+                            const [extSvcRes, extPodsRes, extEpRes, extNpRes] = await Promise.all([
+                                deps.kubeClient.getResource<any>({
+                                    resourceType: 'service',
+                                    name: parsed.serviceName,
+                                    namespace: parsed.namespace,
+                                    context: p.context,
+                                    output: 'json',
+                                }),
+                                deps.kubeClient.listResources<{ items?: any[] }>({
+                                    resourceType: 'pods',
+                                    namespace: parsed.namespace,
+                                    context: p.context,
+                                }),
+                                deps.kubeClient.getResource<any>({
+                                    resourceType: 'endpoints',
+                                    name: parsed.serviceName,
+                                    namespace: parsed.namespace,
+                                    context: p.context,
+                                    output: 'json',
+                                }),
+                                deps.kubeClient.listResources<{ items?: any[] }>({
+                                    resourceType: 'networkpolicies',
+                                    namespace: parsed.namespace,
+                                    context: p.context,
+                                }),
+                            ]);
+                            externalTarget = {
+                                serviceName: parsed.serviceName,
+                                namespace: parsed.namespace,
+                                service: extSvcRes.ok ? extSvcRes.data : undefined,
+                                pods: extPodsRes.ok ? extPodsRes.data?.items || [] : [],
+                                endpoints: extEpRes.ok ? extEpRes.data : undefined,
+                                networkPolicies: extNpRes.ok ? extNpRes.data?.items || [] : [],
+                            };
+                        }
+                    }
+
+                    const report = analyzeServiceConnectivity({
+                        service: svcRes.data,
+                        namespace: targetNs,
+                        sourceNamespace: sourceNs,
+                        sourceNamespaceLabels,
+                        ingresses,
+                        secretsByName,
+                        pods: podsRes.ok ? podsRes.data?.items || [] : [],
+                        endpoints: epRes.ok ? epRes.data : undefined,
+                        networkPolicies: npRes.ok ? npRes.data?.items || [] : [],
+                        externalTarget,
+                    });
+                    sendSuccess(webview, id, report);
+                    break;
+                }
+
+                // targetKind === 'Ingress'
+                const [ingRes, podsRes, npRes] = await Promise.all([
+                    deps.kubeClient.getResource<any>({
+                        resourceType: 'ingress',
+                        name: p.name,
+                        namespace: targetNs,
+                        context: p.context,
+                        output: 'json',
+                    }),
+                    deps.kubeClient.listResources<{ items?: any[] }>({
+                        resourceType: 'pods',
+                        namespace: targetNs,
+                        context: p.context,
+                    }),
+                    deps.kubeClient.listResources<{ items?: any[] }>({
+                        resourceType: 'networkpolicies',
+                        namespace: targetNs,
+                        context: p.context,
+                    }),
+                ]);
+
+                if (!ingRes.ok || !ingRes.data) {
+                    sendError(webview, id, ingRes.error || `Failed to load Ingress/${p.name}`);
+                    break;
+                }
+
+                const backendSvcNames: string[] = Array.from(
+                    new Set<string>(
+                        (Array.isArray(ingRes.data?.spec?.rules) ? ingRes.data.spec.rules : []).flatMap(
+                            (rule: any) =>
+                                (Array.isArray(rule?.http?.paths) ? rule.http.paths : [])
+                                    .map((pathObj: any) => pathObj?.backend?.service?.name)
+                                    .filter((n: unknown): n is string => typeof n === 'string' && n.length > 0)
+                        )
+                    )
+                );
+
+                const tlsSecretNames: string[] = Array.from(
+                    new Set<string>(
+                        (Array.isArray(ingRes.data?.spec?.tls) ? ingRes.data.spec.tls : [])
+                            .map((t: any) => t?.secretName)
+                            .filter((n: unknown): n is string => typeof n === 'string' && n.length > 0)
+                    )
+                );
+
+                const servicesByName = new Map<string, any>();
+                const endpointsByName = new Map<string, any>();
+                const secretsByName = new Map<string, any>();
+
+                await Promise.all([
+                    ...backendSvcNames.map(async (sName) => {
+                        const [sRes, eRes] = await Promise.all([
+                            deps.kubeClient.getResource<any>({
+                                resourceType: 'service',
+                                name: sName,
+                                namespace: targetNs,
+                                context: p.context,
+                                output: 'json',
+                            }),
+                            deps.kubeClient.getResource<any>({
+                                resourceType: 'endpoints',
+                                name: sName,
+                                namespace: targetNs,
+                                context: p.context,
+                                output: 'json',
+                            }),
+                        ]);
+                        if (sRes.ok && sRes.data) {servicesByName.set(sName, sRes.data);}
+                        if (eRes.ok && eRes.data) {endpointsByName.set(sName, eRes.data);}
+                    }),
+                    ...tlsSecretNames.map(async (secName) => {
+                        const sRes = await deps.kubeClient.getResource<any>({
+                            resourceType: 'secret',
+                            name: secName,
+                            namespace: targetNs,
+                            context: p.context,
+                            output: 'json',
+                        });
+                        if (sRes.ok && sRes.data) {secretsByName.set(secName, sRes.data);}
+                    }),
+                ]);
+
+                const report = analyzeIngressConnectivity({
+                    ingress: ingRes.data,
+                    namespace: targetNs,
+                    sourceNamespace: sourceNs,
+                    sourceNamespaceLabels,
+                    servicesByName,
+                    endpointsByName,
+                    secretsByName,
+                    pods: podsRes.ok ? podsRes.data?.items || [] : [],
+                    networkPolicies: npRes.ok ? npRes.data?.items || [] : [],
+                });
+                sendSuccess(webview, id, report);
                 break;
             }
             case 'terminal.run': {

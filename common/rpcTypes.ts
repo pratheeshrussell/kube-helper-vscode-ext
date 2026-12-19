@@ -143,6 +143,41 @@ export interface ResolvedEnvEntry {
     byteLength?: number;
 }
 
+export type ConnectivityHopStatus = 'pass' | 'warn' | 'fail' | 'info';
+
+export interface ConnectivityHop {
+    id: string;
+    step: number;
+    title: string;
+    status: ConnectivityHopStatus;
+    summary: string;
+    details: string[];
+    suggestion?: string;
+}
+
+export interface ConnectivityProbeTarget {
+    fqdn: string;
+    port: number;
+    protocol: string;
+    label: string;
+    sourceNamespace: string;
+}
+
+export interface ConnectivityReport {
+    targetKind: 'Service' | 'Ingress';
+    targetName: string;
+    targetNamespace: string;
+    sourceNamespace: string;
+    overallStatus: ConnectivityHopStatus;
+    headline: string;
+    hops: ConnectivityHop[];
+    probeTargets: ConnectivityProbeTarget[];
+    resolvedExternalTarget?: {
+        serviceName: string;
+        namespace: string;
+    };
+}
+
 export type DiagnosticSeverity = 'critical' | 'warning' | 'info' | 'healthy';
 
 export interface DiagnosticFinding {
@@ -315,6 +350,13 @@ export interface RpcRequestMap {
     'helm.rollback': { release: string; revision: number; namespace: string; context?: string };
     'secret.inspect': { name: string; namespace?: string; context?: string };
     'pod.inspectEnv': { name: string; namespace?: string; context?: string };
+    'connectivity.check': {
+        targetKind: 'Service' | 'Ingress';
+        name: string;
+        namespace?: string;
+        context?: string;
+        sourceNamespace?: string;
+    };
     'terminal.run': { command: string };
 }
 
@@ -359,6 +401,7 @@ export interface RpcResponseMap {
     'helm.rollback': string;
     'secret.inspect': SecretInspectionResult;
     'pod.inspectEnv': ResolvedEnvEntry[];
+    'connectivity.check': ConnectivityReport;
     'terminal.run': void;
 }
 
