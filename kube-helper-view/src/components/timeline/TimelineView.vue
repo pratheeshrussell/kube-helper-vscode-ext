@@ -1,17 +1,50 @@
 <template>
     <div class="timeline-view">
         <div class="timeline-header">
-            <h3>Timeline</h3>
+            <div class="timeline-title-group">
+                <h3>Events</h3>
+                <span class="event-count">{{ filteredEvents.length }}</span>
+            </div>
             <div class="timeline-controls">
                 <Button
+                    icon="pi pi-exclamation-triangle"
+                    :label="filters.warningOnly ? 'Warnings' : undefined"
+                    :severity="filters.warningOnly ? 'warn' : 'secondary'"
+                    :text="!filters.warningOnly"
+                    size="small"
+                    aria-label="Toggle warnings only"
+                    v-tooltip.bottom="filters.warningOnly ? 'Showing warnings only (click for all)' : 'Show warnings only'"
+                    @click="filters.warningOnly = !filters.warningOnly"
+                />
+                <Button
                     icon="pi pi-filter"
-                    :label="activeFilterCount > 0 ? `Filters (${activeFilterCount})` : 'Filters'"
+                    :label="activeFilterCount > 0 ? `${activeFilterCount}` : undefined"
                     :severity="activeFilterCount > 0 ? 'primary' : 'secondary'"
                     text
                     size="small"
+                    aria-label="Filter events"
+                    v-tooltip.bottom="'Filters'"
                     @click="showFilterDialog = true"
                 />
-                <Button icon="pi pi-times" label="Clear" text size="small" severity="danger" @click="clearTimeline" />
+                <Button
+                    icon="pi pi-trash"
+                    text
+                    size="small"
+                    severity="danger"
+                    aria-label="Clear timeline"
+                    v-tooltip.bottom="'Clear events'"
+                    @click="clearTimeline"
+                />
+                <Button
+                    v-if="collapsible"
+                    icon="pi pi-times"
+                    text
+                    size="small"
+                    severity="secondary"
+                    aria-label="Hide events panel"
+                    v-tooltip.bottom="'Hide events panel'"
+                    @click="$emit('collapse')"
+                />
             </div>
         </div>
 
@@ -62,7 +95,7 @@
         </Dialog>
 
         <!-- Timeline Events -->
-        <ScrollPanel style="width: 100%; height: 400px">
+        <div class="timeline-scroll">
             <Timeline :value="filteredEvents" align="left">
                 <template #content="slotProps">
                     <TimelineEventItem :event="slotProps.item" @navigate="navigateToResource" />
@@ -70,10 +103,10 @@
             </Timeline>
 
             <div v-if="filteredEvents.length === 0" class="no-events">
-                <i class="pi pi-inbox" style="font-size: 2rem; color: var(--text-color-secondary)"></i>
+                <i class="pi pi-inbox" style="font-size: 1.75rem; color: var(--text-color-secondary)"></i>
                 <p>No events to display</p>
             </div>
-        </ScrollPanel>
+        </div>
     </div>
 </template>
 
@@ -87,13 +120,23 @@ import { globalStore } from '@src/store/store';
 
 // PrimeVue components
 import Timeline from 'primevue/timeline';
-import ScrollPanel from 'primevue/scrollpanel';
 import Button from 'primevue/button';
 import Dialog from 'primevue/dialog';
 import Checkbox from 'primevue/checkbox';
 import Divider from 'primevue/divider';
 import InputText from 'primevue/inputtext';
 import MultiSelect from 'primevue/multiselect';
+
+defineProps({
+    collapsible: {
+        type: Boolean,
+        default: false,
+    },
+});
+
+defineEmits<{
+    (e: 'collapse'): void;
+}>();
 
 const router = useRouter();
 const allEvents = ref<TimelineEvent[]>([]);
@@ -262,24 +305,50 @@ onMounted(() => {
     display: flex;
     flex-direction: column;
     height: 100%;
+    min-height: 0;
 }
 
 .timeline-header {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    padding: 0.5rem;
+    padding: 0 0 0.5rem;
     border-bottom: 1px solid var(--surface-border);
+    flex-shrink: 0;
+}
+
+.timeline-title-group {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
 }
 
 .timeline-header h3 {
     margin: 0;
-    font-size: 1rem;
+    font-size: 0.95rem;
+    font-weight: 600;
+}
+
+.event-count {
+    font-size: 0.72rem;
+    padding: 0.1rem 0.45rem;
+    border-radius: 999px;
+    background-color: var(--surface-card);
+    border: 1px solid var(--surface-border);
+    color: var(--text-color-secondary);
 }
 
 .timeline-controls {
     display: flex;
-    gap: 0.5rem;
+    align-items: center;
+    gap: 0.15rem;
+}
+
+.timeline-scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 0.75rem 0.25rem 0.5rem 0;
 }
 
 .filter-options {

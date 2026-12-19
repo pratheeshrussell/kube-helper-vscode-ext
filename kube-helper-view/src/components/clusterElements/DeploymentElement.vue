@@ -5,14 +5,10 @@ import DescribeViewer from '../common/DescribeViewer.vue';
 import LogViewer from '../common/LogViewer.vue';
 import EditResource from '../common/EditResource.vue';
 import DeleteResource from '../common/DeleteResource.vue';
-import { rpcCall } from '@src/services/rpcClient';
-import { globalStore } from '@src/store/store';
-import { useToast } from 'primevue/usetoast';
+import DiagnoseResource from '../common/DiagnoseResource.vue';
 
 const route = useRoute();
 const router = useRouter();
-const toast = useToast();
-const diagnosing = ref(false);
 
 const depName = ref('');
 
@@ -31,28 +27,6 @@ onMounted(() => {
 const handleDepDelete = () => {
     router.back();
 };
-
-const diagnoseDeployment = async () => {
-    diagnosing.value = true;
-    try {
-        await rpcCall('ui.diagnoseResource', {
-            resourceType: 'deployment',
-            name: depName.value,
-            displayKind: 'Deployment',
-            namespace: globalStore.namespace ?? undefined,
-            context: globalStore.context ?? undefined,
-        });
-    } catch (err) {
-        toast.add({
-            severity: 'error',
-            summary: 'Diagnose failed',
-            detail: err instanceof Error ? err.message : String(err),
-            life: 4000,
-        });
-    } finally {
-        diagnosing.value = false;
-    }
-};
 </script>
 
 <template>
@@ -61,15 +35,7 @@ const diagnoseDeployment = async () => {
     </div>
     <div class="dep-over-view" v-if="isDepName">
         <div class="d-flex flex-row-reverse p-2 dep-options">
-            <Button
-                label="Diagnose"
-                icon="pi pi-wrench"
-                severity="info"
-                size="small"
-                class="mx-2"
-                :loading="diagnosing"
-                @click="diagnoseDeployment"
-            />
+            <DiagnoseResource resourceType="deployment" :resourceName="depName" displayKind="Deployment" />
             <EditResource resourceType="deployment" :resourceName="depName" buttonText="Edit Depl" />
             <DeleteResource resourceType="deployment" :resourceName="depName" @deleted="handleDepDelete" />
         </div>

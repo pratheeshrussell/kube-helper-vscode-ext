@@ -16,6 +16,10 @@ import { PortForwardManager } from '../support/portForwardManager';
 import { LogStreamManager } from '../support/logStreamManager';
 import { DiffContentProvider } from '../providers/diffContentProvider';
 import { defaultHelmService, HelmService } from '../support/helmService';
+import { analyzeResource } from '../diagnostics/rootCauseAnalyzer';
+import { handoverPromptToChat } from '../diagnostics/chatHandover';
+import { inspectSecretObject } from '../support/secretInspector';
+import { collectReferencedEnvSources, resolvePodEnvEntries } from '../support/envResolver';
 
 export interface RpcHandlerDeps {
     kubeClient: KubeClient;
@@ -260,94 +264,123 @@ export async function handleRpcMessage(
                     'replicasets',
                 ].includes(lowerType);
                 const isPod = lowerType === 'pod' || lowerType === 'pods';
+                const isService =
+                    lowerType === 'service' || lowerType === 'services' || lowerType === 'svc';
 
-                const [describeRes, eventsRes, logsRes, prevLogsRes] = await Promise.all([
-                    deps.kubeClient.describeResource({
-                        resourceType: p.resourceType,
-                        name: p.name,
-                        namespace: p.namespace,
-                        context: p.context,
-                    }),
-                    deps.kubeClient.listResources<{ items?: any[] }>({
-                        resourceType: 'events',
-                        namespace: p.namespace,
-                        context: p.context,
-                        fieldSelector: `involvedObject.kind=${eventKind},involvedObject.name=${p.name}`,
-                    }),
-                    supportsLogs
-                        ? deps.kubeClient.getLogs({
-                              resourceType: p.resourceType,
-                              name: p.name,
-                              namespace: p.namespace,
-                              context: p.context,
-                              allContainers: true,
-                              tailLines: 100,
-                          })
-                        : Promise.resolve(undefined),
-                    isPod
-                        ? deps.kubeClient.getLogs({
-                              resourceType: 'pod',
-                              name: p.name,
-                              namespace: p.namespace,
-                              context: p.context,
-                              previous: true,
-                              allContainers: true,
-                              tailLines: 100,
-                          })
-                        : Promise.resolve(undefined),
-                ]);
+                const [resourceRes, describeRes, eventsRes, logsRes, prevLogsRes, endpointsRes] =
+                    await Promise.all([
+                        deps.kubeClient.getResource<any>({
+                            resourceType: p.resourceType,
+                            name: p.name,
+                            namespace: p.namespace,
+                            context: p.context,
+                            output: 'json',
+                        }),
+                        deps.kubeClient.describeResource({
+                            resourceType: p.resourceType,
+                            name: p.name,
+                            namespace: p.namespace,
+                            context: p.context,
+                        }),
+                        deps.kubeClient.listResources<{ items?: any[] }>({
+                            resourceType: 'events',
+                            namespace: p.namespace,
+                            context: p.context,
+                            fieldSelector: `involvedObject.kind=${eventKind},involvedObject.name=${p.name}`,
+                        }),
+                        supportsLogs
+                            ? deps.kubeClient.getLogs({
+                                  resourceType: p.resourceType,
+                                  name: p.name,
+                                  namespace: p.namespace,
+                                  context: p.context,
+                                  allContainers: true,
+                                  tailLines: 100,
+                              })
+                            : Promise.resolve(undefined),
+                        isPod
+                            ? deps.kubeClient.getLogs({
+                                  resourceType: 'pod',
+                                  name: p.name,
+                                  namespace: p.namespace,
+                                  context: p.context,
+                                  previous: true,
+                                  allContainers: true,
+                                  tailLines: 100,
+                              })
+                            : Promise.resolve(undefined),
+                        isService
+                            ? deps.kubeClient.getResource<any>({
+                                  resourceType: 'endpoints',
+                                  name: p.name,
+                                  namespace: p.namespace,
+                                  context: p.context,
+                                  output: 'json',
+                              })
+                            : Promise.resolve(undefined),
+                    ]);
 
-                const sections: string[] = [
-                    `# Diagnostic Bundle: ${eventKind}/${p.name}`,
-                    `- **Context:** ${p.context || 'default'}`,
-                    `- **Namespace:** ${p.namespace || 'cluster-scoped'}`,
-                    `- **Generated:** ${new Date().toISOString()}`,
-                    '',
-                    '## Describe',
-                    '```text',
-                    describeRes.ok ? describeRes.data || '(empty)' : `Error: ${describeRes.error}`,
-                    '```',
-                    '',
-                    '## Events',
-                ];
-
-                const events = eventsRes.ok ? eventsRes.data?.items || [] : [];
-                if (events.length === 0) {
-                    sections.push(eventsRes.ok ? '_No events found._' : `Error: ${eventsRes.error}`);
-                } else {
-                    for (const ev of events) {
-                        sections.push(
-                            `- **[${ev.type || 'Normal'}] ${ev.reason || '-'}**: ${ev.message || '-'}`
-                        );
+                let matchingPods: any[] | undefined;
+                if (isService && resourceRes.ok && resourceRes.data?.spec?.selector) {
+                    const selectorEntries = Object.entries(
+                        resourceRes.data.spec.selector as Record<string, string>
+                    );
+                    if (selectorEntries.length > 0) {
+                        const labelSelector = selectorEntries
+                            .map(([k, v]) => `${k}=${v}`)
+                            .join(',');
+                        const podsRes = await deps.kubeClient.listResources<{ items?: any[] }>({
+                            resourceType: 'pods',
+                            namespace: p.namespace,
+                            context: p.context,
+                            labelSelector,
+                        });
+                        if (podsRes.ok) {
+                            matchingPods = podsRes.data?.items || [];
+                        }
                     }
                 }
 
-                if (logsRes) {
-                    sections.push(
-                        '',
-                        '## Recent Logs (tail 100)',
-                        '```text',
-                        logsRes.ok ? logsRes.data || '(no logs)' : `Error: ${logsRes.error}`,
-                        '```'
-                    );
-                }
-
-                if (prevLogsRes && prevLogsRes.ok && prevLogsRes.data) {
-                    sections.push(
-                        '',
-                        '## Previous Container Logs (tail 100)',
-                        '```text',
-                        prevLogsRes.data,
-                        '```'
-                    );
-                }
-
-                const doc = await vscode.workspace.openTextDocument({
-                    content: sections.join('\n'),
-                    language: 'markdown',
+                const events = eventsRes.ok ? eventsRes.data?.items || [] : [];
+                const { report, markdown } = analyzeResource({
+                    resourceType: p.resourceType,
+                    name: p.name,
+                    displayKind: eventKind,
+                    namespace: p.namespace,
+                    context: p.context,
+                    resource: resourceRes.ok ? resourceRes.data : undefined,
+                    describe: describeRes.ok
+                        ? describeRes.data || ''
+                        : `Error: ${describeRes.error}`,
+                    events,
+                    logs: logsRes ? (logsRes.ok ? logsRes.data || '' : undefined) : undefined,
+                    previousLogs:
+                        prevLogsRes && prevLogsRes.ok && prevLogsRes.data
+                            ? prevLogsRes.data
+                            : undefined,
+                    related: isService
+                        ? {
+                              endpoints: endpointsRes?.ok ? endpointsRes.data : undefined,
+                              matchingPods,
+                          }
+                        : undefined,
                 });
-                await vscode.window.showTextDocument(doc, { preview: false });
-                sendSuccess(webview, id, undefined);
+
+                if (p.openReport !== false) {
+                    const doc = await vscode.workspace.openTextDocument({
+                        content: markdown,
+                        language: 'markdown',
+                    });
+                    await vscode.window.showTextDocument(doc, { preview: false });
+                }
+
+                sendSuccess(webview, id, report);
+                break;
+            }
+            case 'ui.handoverToChat': {
+                const p = params as RpcRequestMap['ui.handoverToChat'];
+                const result = await handoverPromptToChat(p.prompt, p.resourceLabel);
+                sendSuccess(webview, id, result);
                 break;
             }
             case 'portForward.start': {
@@ -462,6 +495,79 @@ export async function handleRpcMessage(
                 const p = params as RpcRequestMap['helm.rollback'];
                 const helm = deps.helmService ?? defaultHelmService;
                 sendResult(webview, id, await helm.rollback(p));
+                break;
+            }
+            case 'secret.inspect': {
+                const p = params as RpcRequestMap['secret.inspect'];
+                const res = await deps.kubeClient.getResource<any>({
+                    resourceType: 'secret',
+                    name: p.name,
+                    namespace: p.namespace,
+                    context: p.context,
+                    output: 'json',
+                });
+                if (!res.ok || !res.data) {
+                    sendError(webview, id, res.error || 'Failed to load secret');
+                    break;
+                }
+                sendSuccess(webview, id, inspectSecretObject(res.data));
+                break;
+            }
+            case 'pod.inspectEnv': {
+                const p = params as RpcRequestMap['pod.inspectEnv'];
+                const podRes = await deps.kubeClient.getResource<any>({
+                    resourceType: 'pod',
+                    name: p.name,
+                    namespace: p.namespace,
+                    context: p.context,
+                    output: 'json',
+                });
+                if (!podRes.ok || !podRes.data) {
+                    sendError(webview, id, podRes.error || 'Failed to load pod');
+                    break;
+                }
+                const refs = collectReferencedEnvSources(podRes.data);
+                const configMaps = new Map<string, any>();
+                const secrets = new Map<string, any>();
+                const cmErrors = new Map<string, string>();
+                const secretErrors = new Map<string, string>();
+
+                await Promise.all([
+                    ...refs.configMaps.map(async (cmName) => {
+                        const res = await deps.kubeClient.getResource<any>({
+                            resourceType: 'configmap',
+                            name: cmName,
+                            namespace: p.namespace,
+                            context: p.context,
+                            output: 'json',
+                        });
+                        if (res.ok && res.data) {
+                            configMaps.set(cmName, res.data);
+                        } else {
+                            cmErrors.set(cmName, res.error || 'Failed to load ConfigMap');
+                        }
+                    }),
+                    ...refs.secrets.map(async (secretName) => {
+                        const res = await deps.kubeClient.getResource<any>({
+                            resourceType: 'secret',
+                            name: secretName,
+                            namespace: p.namespace,
+                            context: p.context,
+                            output: 'json',
+                        });
+                        if (res.ok && res.data) {
+                            secrets.set(secretName, res.data);
+                        } else {
+                            secretErrors.set(secretName, res.error || 'Failed to load Secret');
+                        }
+                    }),
+                ]);
+
+                const entries = resolvePodEnvEntries(podRes.data, configMaps, secrets, {
+                    configMaps: cmErrors,
+                    secrets: secretErrors,
+                });
+                sendSuccess(webview, id, entries);
                 break;
             }
             case 'terminal.run': {

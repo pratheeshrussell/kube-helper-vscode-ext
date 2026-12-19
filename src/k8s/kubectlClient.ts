@@ -180,6 +180,9 @@ export class KubectlClient implements KubeClient {
         if (params.allContainers) {
             args.push('--all-containers=true');
         }
+        if (params.timestamps) {
+            args.push('--timestamps');
+        }
         if (params.tailLines !== undefined) {
             args.push(`--tail=${params.tailLines}`);
         }
@@ -215,7 +218,13 @@ export class KubectlClient implements KubeClient {
     }
 
     async getClusterStats(context: string): Promise<ClusterStats> {
-        const args = ['get', 'pods,nodes,deployments,services', '--all-namespaces', '-o', 'json'];
+        const args = [
+            'get',
+            'pods,nodes,deployments,statefulsets,daemonsets,jobs,persistentvolumeclaims,services',
+            '--all-namespaces',
+            '-o',
+            'json',
+        ];
         if (context) {
             args.push('--context', context);
         }

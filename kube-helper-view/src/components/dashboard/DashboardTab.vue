@@ -1,24 +1,34 @@
 <template>
-    <div class="dashboard-tab">
+    <div class="dashboard-tab" :class="{ 'timeline-collapsed': timelineCollapsed }">
         <div class="dashboard-left">
-            <ClusterOverview @navigate="handleNavigation" />
+            <ClusterOverview
+                :timelineVisible="!timelineCollapsed"
+                @navigate="handleNavigation"
+                @toggle-timeline="timelineCollapsed = !timelineCollapsed"
+            />
         </div>
-        <Divider layout="vertical" />
-        <div class="dashboard-right">
-            <TimelineView />
-        </div>
+        <template v-if="!timelineCollapsed">
+            <div class="dashboard-right">
+                <TimelineView
+                    :collapsible="true"
+                    @collapse="timelineCollapsed = true"
+                />
+            </div>
+        </template>
     </div>
 </template>
 
 <script setup lang="ts">
+import { ref } from 'vue';
+import { useRouter } from 'vue-router';
 import ClusterOverview from './ClusterOverview.vue';
 import TimelineView from '../timeline/TimelineView.vue';
-import Divider from 'primevue/divider';
+
+const router = useRouter();
+const timelineCollapsed = ref(false);
 
 const handleNavigation = (view: string) => {
-    // TODO: Implement navigation to other tabs
-    console.log('Navigate to view:', view);
-    // This could switch to the appropriate tab in ClusterWideElements
+    router.push({ name: 'clusteroverview', query: { tab: view } });
 };
 </script>
 
@@ -26,34 +36,47 @@ const handleNavigation = (view: string) => {
 .dashboard-tab {
     display: flex;
     height: 100%;
+    min-height: 0;
     gap: 0;
 }
 
 .dashboard-left {
-    flex: 0 0 70%;
+    flex: 1 1 65%;
+    min-width: 0;
+    min-height: 0;
     overflow-y: auto;
 }
 
 .dashboard-right {
-    flex: 0 0 30%;
-    overflow-y: auto;
-    padding: 1rem;
+    flex: 0 0 35%;
+    max-width: 440px;
+    min-width: 280px;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    padding: 0.75rem 0.85rem;
     border-left: 1px solid var(--surface-border);
+    overflow: hidden;
 }
 
-@media (max-width: 768px) {
+@media (max-width: 1024px) {
     .dashboard-tab {
         flex-direction: column;
+        height: auto;
     }
 
     .dashboard-left,
     .dashboard-right {
         flex: 1 1 auto;
+        max-width: none;
+        min-width: 0;
+        overflow: visible;
     }
 
     .dashboard-right {
         border-left: none;
         border-top: 1px solid var(--surface-border);
+        max-height: 30rem;
     }
 }
 </style>

@@ -45,6 +45,129 @@ export interface HelmRevision {
     description?: string;
 }
 
+export type ClusterIssueSeverity = 'critical' | 'warning';
+
+export interface ClusterIssue {
+    id: string;
+    kind:
+        | 'Pod'
+        | 'Node'
+        | 'Deployment'
+        | 'StatefulSet'
+        | 'DaemonSet'
+        | 'Job'
+        | 'PersistentVolumeClaim';
+    resourceType: string;
+    name: string;
+    namespace?: string;
+    severity: ClusterIssueSeverity;
+    reason: string;
+    message: string;
+    restarts?: number;
+}
+
+export type TlsCertificateStatus = 'valid' | 'expiring_soon' | 'expired' | 'not_yet_valid';
+
+export interface TlsCertificateInfo {
+    index: number;
+    subject: string;
+    issuer: string;
+    subjectAltNames: string[];
+    validFrom: string;
+    validTo: string;
+    daysUntilExpiry: number;
+    status: TlsCertificateStatus;
+    serialNumber: string;
+    fingerprint256: string;
+    keyType?: string;
+    keySizeBits?: number;
+    isCa: boolean;
+    isSelfSigned: boolean;
+    keyUsage?: string[];
+}
+
+export interface SecretCertificateGroup {
+    key: string;
+    certs: TlsCertificateInfo[];
+    error?: string;
+}
+
+export interface DockerRegistryEntry {
+    registry: string;
+    username?: string;
+    email?: string;
+    hasAuth: boolean;
+    hasPassword: boolean;
+    password?: string;
+}
+
+export interface SecretInspectionResult {
+    secretType: string;
+    certificates: SecretCertificateGroup[];
+    dockerRegistries: DockerRegistryEntry[];
+    dockerParseError?: string;
+    tlsKeyMatch?: boolean;
+    tlsKeyMatchError?: string;
+}
+
+export type EnvSourceKind =
+    | 'literal'
+    | 'configMapKey'
+    | 'configMapRef'
+    | 'secretKey'
+    | 'secretRef'
+    | 'fieldRef'
+    | 'resourceFieldRef'
+    | 'unknown';
+
+export type EnvResolveStatus =
+    | 'resolved'
+    | 'missing_resource'
+    | 'missing_key'
+    | 'optional_missing'
+    | 'dynamic'
+    | 'error';
+
+export interface ResolvedEnvEntry {
+    container: string;
+    containerType: 'init' | 'container' | 'ephemeral';
+    name: string;
+    sourceKind: EnvSourceKind;
+    sourceRef: string;
+    value?: string;
+    isSensitive: boolean;
+    optional: boolean;
+    status: EnvResolveStatus;
+    statusDetail?: string;
+    isBinary?: boolean;
+    byteLength?: number;
+}
+
+export type DiagnosticSeverity = 'critical' | 'warning' | 'info' | 'healthy';
+
+export interface DiagnosticFinding {
+    code: string;
+    severity: DiagnosticSeverity;
+    title: string;
+    summary: string;
+    evidence: string[];
+    suggestions: string[];
+    suggestedCommands?: string[];
+}
+
+export interface DiagnosticReport {
+    kind: string;
+    name: string;
+    namespace?: string;
+    context?: string;
+    generatedAt: string;
+    overallSeverity: DiagnosticSeverity;
+    headline: string;
+    findings: DiagnosticFinding[];
+    redactionCount: number;
+    chatPrompt: string;
+}
+
 export interface RpcRequestMap {
     'kube.getConfig': void;
     'kube.setDefaultContext': { contextName: string };
@@ -83,6 +206,7 @@ export interface RpcRequestMap {
         previous?: boolean;
         tailLines?: number;
         allContainers?: boolean;
+        timestamps?: boolean;
     };
     'kube.getClusterStats': { context: string };
     'kube.getNodeMetrics': { context: string };
@@ -142,6 +266,11 @@ export interface RpcRequestMap {
         displayKind?: string;
         namespace?: string;
         context?: string;
+        openReport?: boolean;
+    };
+    'ui.handoverToChat': {
+        prompt: string;
+        resourceLabel?: string;
     };
     'kube.canI': {
         verb: string;
@@ -184,6 +313,8 @@ export interface RpcRequestMap {
         revB: number;
     };
     'helm.rollback': { release: string; revision: number; namespace: string; context?: string };
+    'secret.inspect': { name: string; namespace?: string; context?: string };
+    'pod.inspectEnv': { name: string; namespace?: string; context?: string };
     'terminal.run': { command: string };
 }
 
@@ -211,7 +342,8 @@ export interface RpcResponseMap {
     'ui.showClusterDetails': void;
     'ui.openResourceEditor': void;
     'ui.openDiff': void;
-    'ui.diagnoseResource': void;
+    'ui.diagnoseResource': DiagnosticReport;
+    'ui.handoverToChat': { method: 'chat' | 'clipboard' };
     'kube.canI': boolean;
     'portForward.start': PortForwardInfo;
     'portForward.stop': void;
@@ -225,6 +357,8 @@ export interface RpcResponseMap {
     'helm.manifest': string;
     'helm.diffRevisions': void;
     'helm.rollback': string;
+    'secret.inspect': SecretInspectionResult;
+    'pod.inspectEnv': ResolvedEnvEntry[];
     'terminal.run': void;
 }
 
