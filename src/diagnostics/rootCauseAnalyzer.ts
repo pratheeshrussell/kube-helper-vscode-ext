@@ -919,16 +919,6 @@ function renderDiagnosticMarkdown(
         );
     }
 
-    sections.push(
-        '',
-        '---',
-        '',
-        '## Chat Handover Prompt (Redacted)',
-        '```markdown',
-        report.chatPrompt,
-        '```'
-    );
-
     return sections.join('\n');
 }
 

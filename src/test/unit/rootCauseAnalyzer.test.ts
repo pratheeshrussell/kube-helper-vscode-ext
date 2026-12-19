@@ -49,6 +49,7 @@ describe('rootCauseAnalyzer', () => {
         assert.ok(!report.chatPrompt.includes('top-secret-pw'));
         assert.ok(!report.chatPrompt.includes('my-live-jwt-token'));
         assert.ok(!markdown.includes('my-live-jwt-token'));
+        assert.ok(!markdown.includes('Chat Handover Prompt'));
         assert.ok(report.chatPrompt.includes('256Mi'));
     });
 
