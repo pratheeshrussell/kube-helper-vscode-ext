@@ -1,4 +1,4 @@
-import { NodeMetricItem, PodMetricItem } from '../../common/rpcTypes';
+import { ClusterIssue, NodeMetricItem, PodMetricItem } from '../../common/rpcTypes';
 
 export interface KubeResult<T> {
     ok: boolean;
@@ -46,6 +46,7 @@ export interface ClusterStats {
     nodes: NodeStats;
     deployments: DeployStats;
     services: ServiceStats;
+    issues: ClusterIssue[];
 }
 
 export interface ListResourcesParams {
@@ -87,6 +88,7 @@ export interface GetLogsParams {
     previous?: boolean;
     tailLines?: number;
     allContainers?: boolean;
+    timestamps?: boolean;
 }
 
 export interface PatchResourceParams {

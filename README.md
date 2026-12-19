@@ -1,6 +1,6 @@
 # kube-helper
 
-Kube Helper is a wrapper for common kubectl commands that simplifies Kubernetes management by providing quick access to common kubectl commands directly within VSCode.
+Kube Helper is a Kubernetes management and debugging extension for VS Code, bringing root-cause diagnostics, interactive resource graphs, connectivity tracing, structured log viewing, and workload controls right into your editor using `kubectl`.
 
 ## 🙌 Support This Project
 
@@ -24,29 +24,31 @@ Run the following command to install the downloaded vsix file
 code --install-extension  kube-helper-<version>.vsix
 
 # like
-code --install-extension  kube-helper-0.0.7.vsix
+code --install-extension  kube-helper-0.0.8.vsix
 ```
 
 
-## ✨ Features
+## ✨ Highlighted Features
 
-- **Listing Resources:** Easily browse namespaces, pods, deployments, and other Kubernetes resources.
-- **Editing Resources:** Modify resource configurations directly from the editor.
-- **Viewing Logs:** Stream and view pod logs in real-time.
-- **Executing Commands:** Run commands inside pods using `kubectl exec`.
-- **Port Forwarding:** Forward ports from pods to your local machine.
-- **Debug Pods:** Quickly create ephemeral debug containers.
-- **Graph View:** Visualize resource relationships and dependencies.
-- **Timeline & Event Tracking:** Real-time dashboard showing cluster overview and streaming Kubernetes events.
-- **Kubeconfig Context Management:** View context lists in the sidebar, identify the active context with a star indicator, and easily set other contexts as the active default context.
-- **ArgoCD Dashboard:** Browse ArgoCD Applications, Projects, and ApplicationSets. Check application health, sync status, initiate synchronization, refresh configurations, and inspect resources without needing the ArgoCD CLI.
-- **Helm Releases Dashboard:** Browse Helm releases, inspect values, manifests, and revision history, diff revisions, and roll back directly from VS Code (requires the helm CLI).
-- **CRD Explorer:** Browse Custom Resource Definitions (CRDs) and their instances.
+- **Deterministic Root-Cause Diagnostics:** One-click failure analysis for Pods, Deployments, Services, and more (`OOMKilled`, `CrashLoopBackOff`, `ImagePullBackOff`, probe/config/scheduling issues) with automatic secret redaction and optional handover to your IDE chat.
+- **Cluster Dashboard & Triage Feed:** Real-time cluster overview with a prioritized issue feed, live CPU/Memory metrics, and a streaming Kubernetes Events timeline.
+- **Interactive Resource Graph with Blast Radius & Broken-Link Detection:** Visualize workload dependencies, highlight upstream/downstream impact for any node, and spot missing Secrets/ConfigMaps, 0-pod Services, or port warnings at a glance.
+- **End-to-End Service & Ingress Connectivity Debugger:** Trace traffic hop-by-hop (Ingress → TLS → Service → Endpoints → Pod readiness → cross-namespace NetworkPolicies) and launch a one-click disposable `netshoot` DNS/TCP live probe.
+- **Structured & Raw Log Viewer:** Live-stream logs with severity tabs, JSON/logfmt & field filtering, regex search, stack-trace folding, and interleaved Kubernetes events — alongside the classic raw log view.
+- **Smart Secret & Pod Env Inspector:** Masked-by-default Secrets with X.509 TLS certificate/key-match inspection and Docker registry decoding, plus a Pod **Env** tab that resolves ConfigMap/Secret references and flags broken keys.
+- **True Pod Debugging (`kubectl debug`):** Attach ephemeral containers or create `--copy-to` debug clones (including command/image overrides for `CrashLoopBackOff` and distroless containers) with optional auto-cleanup.
+- **ArgoCD, Helm & CRD Explorer:** Inspect and sync ArgoCD applications, diff and roll back Helm revisions, and browse Custom Resource Definitions directly in VS Code.
 
 
-![list namespaces](docs/feat_img_1.png)
-![namespace details](docs/feat_img_3.png)
-![view pod details](docs/feat_img_2.png)
+## 📸 Screenshots
+
+| Cluster Dashboard & Triage Feed | Root-Cause Diagnostics |
+| :---: | :---: |
+| ![Cluster Dashboard](docs/feat_img_1.png) | ![Root-Cause Diagnostics](docs/feat_img_1.1.png) |
+
+| Network View | Pod Details |
+| :---: | :---: |
+| ![Network View](docs/feat_img_3.png) | ![Pod Details](docs/feat_img_2.png) |
 
 ## 🛠 Requirements
 This extension depends on the kubectl CLI. Make sure it's installed and accessible in your system's PATH.

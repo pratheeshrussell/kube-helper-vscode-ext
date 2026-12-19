@@ -8,6 +8,11 @@
  */
 export class JsonStreamParser {
     private buffer: string = '';
+    private readonly onError?: (err: unknown) => void;
+
+    constructor(onError?: (err: unknown) => void) {
+        this.onError = onError;
+    }
 
     /**
      * Append data to parser buffer
@@ -95,7 +100,11 @@ export class JsonStreamParser {
             try {
                 return JSON.parse(jsonStr);
             } catch (e) {
-                console.error('[JsonStreamParser] Failed to parse extracted JSON:', e);
+                if (this.onError) {
+                    this.onError(e);
+                } else {
+                    console.error('[JsonStreamParser] Failed to parse extracted JSON:', e);
+                }
                 // Return null but buffer is already advanced, so we skip bad data
                 return null;
             }

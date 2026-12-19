@@ -1,26 +1,33 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import ContainerList from './elementList/ContainerList.vue';
+import PodEnvInspector from './elementList/PodEnvInspector.vue';
 import LogViewer from '../common/LogViewer.vue';
 import DescribeViewer from '../common/DescribeViewer.vue';
 import RunExec from '../common/RunExec.vue';
+import PodDebugDialog from '../common/PodDebugDialog.vue';
 import PortForward from '../common/PortForward.vue';
 import DeleteResource from '../common/DeleteResource.vue';
 import EditResource from '../common/EditResource.vue';
 import EventList from '../common/EventList.vue';
-import { rpcCall } from '@src/services/rpcClient';
-import { globalStore } from '@src/store/store';
-import { useToast } from 'primevue/usetoast';
+import DiagnoseResource from '../common/DiagnoseResource.vue';
 
 const route = useRoute();
 const router = useRouter();
-const toast = useToast();
-const diagnosing = ref(false);
 
 const podName = ref('');
-const value = ref('0');
+const value = ref(typeof route.query.tab === 'string' && route.query.tab ? route.query.tab : '0');
 const isPodName = ref(false);
+
+watch(
+    () => route.query.tab,
+    (tab) => {
+        if (typeof tab === 'string' && tab) {
+            value.value = tab;
+        }
+    }
+);
 
 onMounted(() => {
     const name = route.params.podname;
@@ -34,28 +41,6 @@ onMounted(() => {
 const handlePodDelete = () => {
     router.back();
 };
-
-const diagnosePod = async () => {
-    diagnosing.value = true;
-    try {
-        await rpcCall('ui.diagnoseResource', {
-            resourceType: 'pod',
-            name: podName.value,
-            displayKind: 'Pod',
-            namespace: globalStore.namespace ?? undefined,
-            context: globalStore.context ?? undefined,
-        });
-    } catch (err) {
-        toast.add({
-            severity: 'error',
-            summary: 'Diagnose failed',
-            detail: err instanceof Error ? err.message : String(err),
-            life: 4000,
-        });
-    } finally {
-        diagnosing.value = false;
-    }
-};
 </script>
 
 <template>
@@ -64,15 +49,8 @@ const diagnosePod = async () => {
     </div>
     <div class="pod-over-view" v-if="isPodName">
         <div class="d-flex flex-row-reverse p-2 pod-options">
-            <Button
-                label="Diagnose"
-                icon="pi pi-wrench"
-                severity="info"
-                size="small"
-                class="mx-2"
-                :loading="diagnosing"
-                @click="diagnosePod"
-            />
+            <DiagnoseResource resourceType="pod" :resourceName="podName" displayKind="Pod" />
+            <PodDebugDialog :podName="podName" />
             <RunExec :podName="podName" />
             <PortForward :target="podName" />
             <DeleteResource resourceType="pod" :resourceName="podName" @deleted="handlePodDelete" />
@@ -82,6 +60,7 @@ const diagnosePod = async () => {
             <TabList>
                 <Tab value="0">Containers</Tab>
                 <Tab value="1">Logs</Tab>
+                <Tab value="env">Env</Tab>
                 <Tab value="2">Describe</Tab>
                 <Tab value="events">Events</Tab>
             </TabList>
@@ -91,6 +70,9 @@ const diagnosePod = async () => {
                 </TabPanel>
                 <TabPanel value="1">
                     <LogViewer resourceType="pod" :resourceName="podName" :allowPrevious="true" />
+                </TabPanel>
+                <TabPanel value="env">
+                    <PodEnvInspector :podName="podName" />
                 </TabPanel>
                 <TabPanel value="2">
                     <DescribeViewer resourceType="pod" :resourceName="podName" />

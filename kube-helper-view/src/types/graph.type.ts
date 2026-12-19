@@ -79,6 +79,10 @@ export interface TrafficEdgeData {
     targetPort?: string;
     trafficColor?: string;
     isNetworkFlow?: boolean;
+    relation?: 'owns' | 'routes' | 'config' | 'scales' | 'broken';
+    isBroken?: boolean;
+    brokenReason?: string;
+    brokenSeverity?: 'critical' | 'warning';
     originalStyle?: Record<string, any>;
 }
 
@@ -111,6 +115,9 @@ export interface GraphNodeData {
     isHeadless?: boolean;
     layoutDirection?: LayoutDirection;
     viewMode?: GraphViewMode;
+    isMissing?: boolean;
+    missingReason?: string;
+    blastRole?: 'target' | 'impacted' | 'dimmed' | null;
     [key: string]: any;
 }
 

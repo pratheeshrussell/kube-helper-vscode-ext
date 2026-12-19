@@ -7,6 +7,9 @@
             { 
                 'is-pod-group': props.data.isPodGroup,
                 'is-external-traffic': props.data.isExternalTraffic,
+                'is-missing': props.data.isMissing,
+                'blast-target': props.data.blastRole === 'target',
+                'blast-impacted': props.data.blastRole === 'impacted',
                 'layout-horizontal': props.data.layoutDirection === 'LR'
             }
         ]"
@@ -24,9 +27,9 @@
                 <i :class="['pi', healthIconClass, healthColorClass, 'health-indicator']" 
                    v-tooltip.top="healthTooltip" />
                 
-                <!-- Quick Action Menu Trigger (hidden on external traffic root) -->
+                <!-- Quick Action Menu Trigger (hidden on external traffic root & phantom missing nodes) -->
                 <Button 
-                    v-if="!props.data.isExternalTraffic"
+                    v-if="!props.data.isExternalTraffic && !props.data.isMissing"
                     icon="pi pi-ellipsis-v" 
                     text 
                     rounded 
@@ -106,8 +109,15 @@
                 </div>
             </div>
 
-            <!-- Extra Metadata Badges (Restarts, Image, External URL, Network Policy) -->
+            <!-- Extra Metadata Badges (Missing, Restarts, Image, External URL, Network Policy) -->
             <div class="metadata-chips-row">
+                <span
+                    v-if="props.data.isMissing"
+                    class="meta-badge missing-badge"
+                    v-tooltip.top="props.data.missingReason || 'Referenced resource does not exist'"
+                >
+                    <i class="pi pi-exclamation-triangle" /> Missing
+                </span>
                 <!-- Headless Service Badge -->
                 <span v-if="props.data.isHeadless" class="meta-badge headless-badge" title="Headless Service (ClusterIP: None)">
                     Headless
@@ -404,6 +414,12 @@ const menuItems = computed(() => {
     const isIngress = type === 'ingress';
 
     const items: any[] = [];
+
+    items.push({
+        label: 'Show Blast Radius',
+        icon: 'pi pi-bolt',
+        command: () => emit('action', { type: 'blast-radius', node: props.data, id: props.id })
+    });
 
     if (isPod || isWorkload) {
         items.push({
@@ -908,5 +924,26 @@ const confirmPortForward = () => {
     display: flex;
     flex-direction: column;
     gap: 0.4rem;
+}
+
+.graph-node-card.is-missing {
+    border: 1.5px dashed #ef4444 !important;
+    background-color: rgba(127, 29, 29, 0.28) !important;
+}
+
+.graph-node-card.blast-target {
+    border-color: #f59e0b !important;
+    box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.55), 0 0 16px rgba(245, 158, 11, 0.45) !important;
+}
+
+.graph-node-card.blast-impacted {
+    border-color: #fb923c !important;
+    box-shadow: 0 0 0 1px rgba(251, 146, 60, 0.5), 0 0 10px rgba(251, 146, 60, 0.28) !important;
+}
+
+.missing-badge {
+    background-color: rgba(239, 68, 68, 0.22);
+    color: #fca5a5;
+    border: 1px solid rgba(239, 68, 68, 0.45);
 }
 </style>

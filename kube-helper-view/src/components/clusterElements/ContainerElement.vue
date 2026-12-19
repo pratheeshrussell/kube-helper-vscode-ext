@@ -3,6 +3,7 @@ import { onMounted, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import LogViewer from '../common/LogViewer.vue';
 import RunExec from '../common/RunExec.vue';
+import PodDebugDialog from '../common/PodDebugDialog.vue';
 
 const route = useRoute();
 
@@ -35,6 +36,7 @@ onMounted(() => {
     </div>
     <div class="container-over-view" v-if="isContainerName">
         <div class="d-flex flex-row-reverse p-2 container-options">
+            <PodDebugDialog :podName="podName" :container="containerName" />
             <RunExec :podName="podName" :container="containerName" />
         </div>
         <Tabs v-model:value="value" scrollable>

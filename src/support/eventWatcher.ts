@@ -4,6 +4,8 @@ import { randomUUID } from 'crypto';
 import { TimelineEvent, K8sEvent, WatchEvent } from '../types/timeline.types';
 import { postPushEvent } from '../rpc/rpcHandler';
 import { JsonStreamParser } from './jsonStreamParser';
+import { logger } from './logger';
+import { terminateProcess } from './processKiller';
 
 const BASE_RECONNECT_DELAY_MS = 1000;
 const MAX_RECONNECT_DELAY_MS = 30000;
@@ -33,7 +35,13 @@ export class EventWatcher {
         this.context = context;
         const config = vscode.workspace.getConfiguration('kubeHelper');
         this.maxEvents = config.get<number>('timeline.maxEvents') || 1000;
-        this.jsonParser = new JsonStreamParser();
+        this.jsonParser = this.createJsonParser();
+    }
+
+    private createJsonParser(): JsonStreamParser {
+        return new JsonStreamParser((err) => {
+            logger.error('JsonStreamParser', 'Failed to parse extracted JSON', err);
+        });
     }
 
     /**
@@ -100,7 +108,7 @@ export class EventWatcher {
         this.stopped = false;
         this.sawTooOldResourceVersion = false;
 
-        console.log(`[EventWatcher] Starting event watch for context: ${this.context}`);
+        logger.info('EventWatcher', `Starting event watch for context: ${this.context}`);
 
         const args = [
             'get', 'events',
@@ -127,11 +135,11 @@ export class EventWatcher {
             if (msg.includes('too old resource version') || msg.includes('410')) {
                 this.sawTooOldResourceVersion = true;
             }
-            console.error(`[EventWatcher] Error: ${msg}`);
+            logger.error('EventWatcher', `Watch stderr: ${msg}`);
         });
 
         proc.on('exit', (code) => {
-            console.log(`[EventWatcher] Process exited with code ${code}`);
+            logger.info('EventWatcher', `Process exited with code ${code}`);
             if (this.watchProcess === proc) {
                 this.watchProcess = undefined;
             }
@@ -154,7 +162,7 @@ export class EventWatcher {
             BASE_RECONNECT_DELAY_MS * Math.pow(2, this.reconnectAttempt)
         );
         this.reconnectAttempt++;
-        console.log(`[EventWatcher] Reconnecting in ${delay}ms (attempt ${this.reconnectAttempt})`);
+        logger.info('EventWatcher', `Reconnecting in ${delay}ms (attempt ${this.reconnectAttempt})`);
         this.reconnectTimer = setTimeout(() => {
             this.reconnectTimer = undefined;
             if (!this.stopped && this.panels.size > 0) {
@@ -167,7 +175,7 @@ export class EventWatcher {
      * Stop watching and cleanup
      */
     private stop(): void {
-        console.log(`[EventWatcher] Stopping event watch for context: ${this.context}`);
+        logger.info('EventWatcher', `Stopping event watch for context: ${this.context}`);
         this.stopped = true;
 
         if (this.reconnectTimer) {
@@ -179,22 +187,16 @@ export class EventWatcher {
         this.watchProcess = undefined;
 
         if (proc) {
-            proc.kill('SIGTERM');
-
-            const killTimer = setTimeout(() => {
-                if (!proc.killed && proc.exitCode === null) {
-                    console.warn('[EventWatcher] Force killing watch process');
-                    proc.kill('SIGKILL');
-                }
-            }, FORCE_KILL_DELAY_MS);
-
-            proc.once('exit', () => {
-                clearTimeout(killTimer);
+            terminateProcess(proc, {
+                graceMs: FORCE_KILL_DELAY_MS,
+                onForceKill: () => {
+                    logger.warn('EventWatcher', `Force killing watch process (SIGKILL) for context: ${this.context}`);
+                },
             });
         }
 
         // Clear buffers
-        this.jsonParser = new JsonStreamParser();
+        this.jsonParser = this.createJsonParser();
         this.eventBuffer = [];
         this.lastResourceVersion = undefined;
     }
@@ -213,7 +215,7 @@ export class EventWatcher {
                     if (parsed.metadata?.resourceVersion) {
                         this.lastResourceVersion = String(parsed.metadata.resourceVersion);
                     }
-                    console.log(`[EventWatcher] Received initial EventList with ${parsed.items.length} events`);
+                    logger.info('EventWatcher', `Received initial EventList with ${parsed.items.length} events`);
                     for (const event of parsed.items) {
                         if (event?.metadata?.resourceVersion) {
                             this.lastResourceVersion = String(event.metadata.resourceVersion);
@@ -243,10 +245,10 @@ export class EventWatcher {
                     const timelineEvent = this.convertToTimelineEvent(watchEvent);
                     this.addEvent(timelineEvent);
                 } else {
-                    console.warn('[EventWatcher] Unknown event format. Kind:', parsed.kind, 'Keys:', Object.keys(parsed));
+                    logger.warn('EventWatcher', `Unknown event format. Kind: ${String(parsed.kind)}, Keys: ${Object.keys(parsed).join(', ')}`);
                 }
             } catch (e) {
-                console.error('[EventWatcher] Failed to process event:', e);
+                logger.error('EventWatcher', 'Failed to process event', e);
             }
         }
     }
@@ -297,7 +299,7 @@ export class EventWatcher {
             try {
                 postPushEvent(panel.webview, 'timelineEventNew', event);
             } catch (e) {
-                console.error('[EventWatcher] Failed to send event to panel:', e);
+                logger.error('EventWatcher', 'Failed to send event to panel', e);
             }
         });
     }

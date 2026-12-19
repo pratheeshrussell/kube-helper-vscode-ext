@@ -1,4 +1,5 @@
 import { createMemoryHistory, createRouter, type RouteRecordRaw } from "vue-router";
+import { clearAllTooltips } from "./utils/tooltipCleanup";
 import Sidebar from "./components/Sidebar.vue";
 import ClusterView from "./components/ClusterView.vue";
 import ClusterWideElements from "./components/clusterElements/ClusterWideElements.vue";
@@ -63,6 +64,17 @@ const routes: Readonly<RouteRecordRaw[]> = [
 const router = createRouter({
     history: createMemoryHistory(),
     routes
-})
+});
+
+router.beforeEach(() => {
+    clearAllTooltips();
+});
+
+router.afterEach(() => {
+    clearAllTooltips();
+    setTimeout(() => {
+        clearAllTooltips();
+    }, 50);
+});
 
 export default router;

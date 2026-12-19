@@ -1,5 +1,6 @@
-import { Card, Tooltip } from "primevue";
+import { Card } from "primevue";
 import type { App } from "vue";
+import { SafeTooltip } from "./tooltipCleanup";
 
 import DataTable from 'primevue/datatable';
 import Column from 'primevue/column';
@@ -33,7 +34,7 @@ import 'ace-builds/src-noconflict/theme-cloud_editor';
 
 
 export const loadPrimeComponents = (app: App<Element>) => {
-    app.directive('tooltip', Tooltip);
+    app.directive('tooltip', SafeTooltip);
 
     const components = {
         DataTable, Column, InputText, InputIcon, Checkbox,

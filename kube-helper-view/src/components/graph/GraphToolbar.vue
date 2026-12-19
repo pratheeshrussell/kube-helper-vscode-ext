@@ -66,6 +66,35 @@
                 />
             </div>
 
+            <Button
+                icon="pi pi-bolt"
+                :label="isBlastMode ? 'Blast Radius: ON' : 'Blast Radius'"
+                :severity="isBlastMode ? 'warn' : 'secondary'"
+                :outlined="!isBlastMode"
+                size="small"
+                @click="$emit('toggle-blast-mode')"
+                v-tooltip.bottom="'Click any node to highlight all upstream & downstream impacted resources [B]'"
+            />
+
+            <Button
+                v-if="brokenLinkCount > 0 || warningLinkCount > 0"
+                icon="pi pi-exclamation-triangle"
+                :label="
+                    brokenLinkCount > 0
+                        ? `Broken (${brokenLinkCount})`
+                        : `Link Warnings (${warningLinkCount})`
+                "
+                :severity="brokenLinkCount > 0 ? 'danger' : 'warn'"
+                :outlined="!showBrokenOnly"
+                size="small"
+                @click="$emit('toggle-broken-only')"
+                v-tooltip.bottom="
+                    brokenLinkCount > 0
+                        ? 'Focus on broken links and missing resource references'
+                        : 'Focus on link warnings (e.g. undeclared containerPort)'
+                "
+            />
+
             <Select
                 v-if="viewMode === 'workload'"
                 :modelValue="category"
@@ -135,7 +164,7 @@
                 size="small"
                 text
                 rounded
-                v-tooltip.bottom="'Shortcuts:\n[F] Fit view\n[G] Toggle group\n[H] Toggle layout (LR/TB)\n[1] Workloads view\n[2] Traffic view\n[Esc] Close details'"
+                v-tooltip.bottom="'Shortcuts:\n[F] Fit view\n[B] Blast Radius mode\n[G] Toggle group\n[H] Toggle layout (LR/TB)\n[1] Workloads view\n[2] Traffic view\n[Esc] Clear selection'"
             />
         </div>
     </div>
@@ -163,6 +192,10 @@ defineProps({
     },
     layoutDirection: { type: String as PropType<LayoutDirection>, required: true },
     isGroupPods: { type: Boolean, required: true },
+    isBlastMode: { type: Boolean, default: false },
+    brokenLinkCount: { type: Number, default: 0 },
+    warningLinkCount: { type: Number, default: 0 },
+    showBrokenOnly: { type: Boolean, default: false },
 });
 
 defineEmits<{
@@ -173,6 +206,8 @@ defineEmits<{
     (e: 'toggle-layout'): void;
     (e: 'toggle-group-pods'): void;
     (e: 'toggle-expand-all'): void;
+    (e: 'toggle-blast-mode'): void;
+    (e: 'toggle-broken-only'): void;
     (e: 'fit-view'): void;
     (e: 'refresh'): void;
 }>();
