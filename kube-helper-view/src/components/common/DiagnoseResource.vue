@@ -145,6 +145,7 @@ import { useToast } from 'primevue/usetoast';
 import type { DiagnosticReport, DiagnosticSeverity } from '@common/rpcTypes';
 import { rpcCall } from '@src/services/rpcClient';
 import { globalStore } from '@src/store/store';
+import { clearAllTooltips } from '@src/utils/tooltipCleanup';
 
 const props = defineProps({
     resourceType: {
@@ -201,6 +202,7 @@ const getNamespace = () => {
 };
 
 const runDiagnose = async () => {
+    clearAllTooltips();
     diagnosing.value = true;
     try {
         report.value = await rpcCall('ui.diagnoseResource', {
